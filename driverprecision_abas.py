@@ -2,16 +2,14 @@
 from __future__ import annotations
 
 import queue
-import subprocess
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 import driverprecision as dp
-import driverprecision_jogos as jg
-import driverprecision_otimiza as ot
-import driverprecision_saude as sd
+import driverprecision_plataforma as plat
 import driverprecision_tema as tema
+from driverprecision_plataforma import TXT, jg, ot, sd
 from driverprecision_tema import AZUL, CINZA, LARANJA, VERDE, VERMELHO
 ON, OFF = "☑", "☐"
 
@@ -110,7 +108,10 @@ class Aba:
 
 def _oferecer_reinicio(texto: str) -> None:
     if messagebox.askyesno("Reiniciar", texto + "\n\nSalve seus arquivos. Reiniciar agora?"):
-        subprocess.run(["shutdown.exe", "/r", "/t", "10", "/c", "DriverPrecision: concluindo"], creationflags=dp.NO_WINDOW)
+        try:
+            plat.reiniciar("DriverPrecision: concluindo")
+        except Exception as ex:
+            messagebox.showwarning("Reiniciar", f"Não foi possível reiniciar sozinho ({ex}). Reinicie pelo menu do sistema.")
 
 
 # =========================================================================== Jogos
@@ -120,10 +121,7 @@ ROTULO = {"OK": "✔ Instalado", "FALTA": "✖ Falta", "DESATUALIZADO": "⚠ Des
 
 class AbaJogos(Aba):
     def __init__(self, root, parent) -> None:
-        super().__init__(root, parent, "Pronto para jogar?",
-                         "Verifica os componentes que os jogos precisam para abrir — independe da placa de vídeo. "
-                         "Sem eles aparecem erros como 'MSVCP140.dll não encontrado', 'd3dx9_43.dll ausente' "
-                         "ou o jogo simplesmente fecha.")
+        super().__init__(root, parent, "Pronto para jogar?", TXT["jogos_sub"])
         self.itens: dict[str, dict] = {}
         self.marcados: set[str] = set()
         fr, self.tree = tema.lista(self.corpo, columns=("sel", "nome", "sit", "det"), show="headings", selectmode="browse")
@@ -184,7 +182,7 @@ class AbaJogos(Aba):
 
     def _botao(self) -> None:
         n = len(self.marcados)
-        if n and dp.is_admin():
+        if n and plat.pode_alterar():
             self.btn.config(text=f"Instalar {n} componente(s)", state="normal", command=self.instalar)
         elif n:
             self.btn.config(text="Instalar (precisa de administrador)", state="disabled")
@@ -223,17 +221,16 @@ class AbaJogos(Aba):
 
     def instalar(self) -> None:
         ids = [i for i in self.tree.get_children() if i in self.marcados]
-        if not messagebox.askokcancel("Instalar componentes",
-                                      f"Vamos baixar e instalar {len(ids)} componente(s) direto da Microsoft "
-                                      "(OpenAL: Creative). Pode levar alguns minutos.", icon="info"):
+        if not messagebox.askokcancel("Instalar componentes", TXT["jogos_instalar"].format(n=len(ids)), icon="info"):
             return
         self.btn.config(state="disabled")
         self.msg.config(text="Preparando...", foreground="")
 
         def job():
-            dp.log("Criando ponto de restauração...")
-            ok, m = dp.ponto_restauracao()
-            dp.log("  " + ("criado" if ok else f"não foi possível ({m[:120]}); seguindo, componentes são de baixo risco"))
+            if plat.TEM_PONTO_RESTAURACAO:
+                dp.log("Criando ponto de restauração...")
+                ok, m = dp.ponto_restauracao()
+                dp.log("  " + ("criado" if ok else f"não foi possível ({m[:120]}); seguindo, componentes são de baixo risco"))
             r = jg.instalar(ids, lambda n, t, nome: self.q.put(("prog", (n, t, nome))))
             self.q.put(("fim", r))
         self.trabalhar(job)
@@ -245,15 +242,7 @@ COR_RISCO = {"baixo": tema.TEXTO, "médio": tema.TEXTO, "alto": VERMELHO}
 ROT_EST = {"ATIVO": "● Ativo", "PADRÃO": "○ Padrão", "PARCIAL": "◐ Parcial", "N/A": "— Não se aplica"}
 
 
-TEXTOS_PERFIL = {
-    "jogos": ("Otimização avançada",
-              "Ajustes profundos do Windows para jogos. Marque o que quer aplicar. Antes de mexer, o valor "
-              "original de cada configuração é guardado (e, com a Proteção do sistema ligada, é criado um ponto de restauração) — "
-              "tudo pode ser desfeito por aqui."),
-    "escritorio": ("Escritório",
-                   "Para trabalhar com muitas abas, planilhas (Excel, Google Planilhas, LibreOffice), pastas e impressoras "
-                   "da rede e VPN, com mais segurança. O valor original de cada configuração é guardado e tudo pode ser desfeito."),
-}
+TEXTOS_PERFIL = {"jogos": TXT["otimiza_jogos"], "escritorio": TXT["otimiza_escritorio"]}
 
 
 class AbaOtimizacao(Aba):
@@ -293,11 +282,12 @@ class AbaOtimizacao(Aba):
         self.trabalhar(lambda: self.q.put(("lista", ot.listar(self.perfil))))
 
     def _botoes(self, on: bool) -> None:
-        on = on and dp.is_admin()
+        pode = plat.pode_alterar()
+        on = on and pode
         for b in (self.btn, self.btn_desf, self.btn_tudo):
             b.config(state="normal" if on else "disabled")
-        if not dp.is_admin():
-            self.msg.config(text="Abra o programa como administrador para aplicar ajustes.", foreground=LARANJA)
+        if not pode:
+            self.msg.config(text=TXT["sem_admin_ajustes"], foreground=LARANJA)
 
     def evento(self, tipo, dado) -> None:
         if tipo == "lista":
@@ -386,7 +376,7 @@ class AbaOtimizacao(Aba):
         self._botoes(False)
 
         def job():
-            if criar_rp:
+            if criar_rp and plat.TEM_PONTO_RESTAURACAO:
                 dp.log("Criando ponto de restauração...")
                 ok, m = dp.ponto_restauracao()
                 dp.log("  " + ("criado" if ok else f"não foi possível: {m[:160]}"))
@@ -406,6 +396,9 @@ class AbaOtimizacao(Aba):
                 except Exception as ex:
                     dp.log(f"{verbo}: {a['nome']} -> FALHOU: {ex}")
                     falha.append(aid)
+                    if getattr(ex, "parar_lote", False):  # Linux: senha cancelada, não pedir de novo a cada ajuste
+                        falha.extend(ids[n:])
+                        break
             self.q.put(("fim", (len(ids) - len(falha), falha, rb)))
         self.trabalhar(job)
 
@@ -444,9 +437,7 @@ ROT_SAUDE = {"OK": "✔ OK", "ATENÇÃO": "⚠ Atenção", "PROBLEMA": "✖ Prob
 
 class AbaSaude(Aba):
     def __init__(self, root, parent) -> None:
-        super().__init__(root, parent, "Saúde do PC",
-                         "Segurança, integridade do Windows, memória e rede numa olhada só. A verificação só lê; "
-                         "nada é alterado até você clicar num reparo.")
+        super().__init__(root, parent, "Saúde do PC", TXT["saude_sub"])
         self.itens: dict[str, dict] = {}
         fr, self.tree = tema.lista(self.corpo, columns=("sit", "det"), show="tree headings", selectmode="browse")
         fr.pack(fill="both", expand=True, pady=(4, 0))
@@ -485,11 +476,11 @@ class AbaSaude(Aba):
     def _estado_botoes(self, on: bool) -> None:
         self.btn.config(state="normal" if on else "disabled")
         for b in self.botoes_rep:
-            b.config(state="normal" if on and dp.is_admin() else "disabled")
+            b.config(state="normal" if on and plat.pode_alterar() else "disabled")
 
     def verificar(self) -> None:
         self._estado_botoes(False)
-        self.msg.config(text="Verificando segurança, disco, memória e rede (até 1 minuto)...", foreground="")
+        self.msg.config(text=TXT["saude_msg"], foreground="")
         self.trabalhar(lambda: self.q.put(("diag", sd.avaliar(sd.diagnostico(), ot.ambiente()))))
 
     def evento(self, tipo, dado) -> None:
@@ -541,8 +532,10 @@ class AbaSaude(Aba):
             txt = f"{i['nome']}: {i['detalhe']}." + (f" {i['dica']}" if i["dica"] else "")
             if i.get("reparo"):
                 txt += f" → Reparo sugerido: {sd.REP_ID[i['reparo']]['nome']}."
-            if i.get("ajuste"):
-                txt += f" → Ajuste: {ot.POR_ID[i['ajuste']]['nome']} (tela Escritório)."
+            if i.get("ajuste") and i["ajuste"] in ot.POR_ID:
+                aj = ot.POR_ID[i["ajuste"]]
+                tela = "Escritório" if "escritorio" in aj.get("perfis", ("jogos",)) else "Otimização"
+                txt += f" → Ajuste: {aj['nome']} (tela {tela})."
             self.desc.config(text=txt)
 
     def reparar(self, rid: str) -> None:

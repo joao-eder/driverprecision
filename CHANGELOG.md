@@ -2,6 +2,16 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+- **Versão para Linux (em validação).** A mesma janela, com as mesmas cinco telas, roda no Linux (Ubuntu 22.04 e mais novos, Linux Mint, Debian, Fedora e Arch). A versão do Windows não muda.
+  - **Otimização e Escritório:** ajustes de tampa, botões e tela, perfil de energia, Wi-Fi, mouse, USB, memória comprimida (zram), navegadores, firewall e atualizações automáticas. O programa nunca edita arquivos do sistema: só cria arquivos próprios (`99-driverprecision-*`), guarda o valor original e o Desfazer volta exatamente ao que era.
+  - **Jogos:** suporte a 32 bits, Vulkan, Steam (com Proton), Wine, Winetricks, Lutris, GameMode e MangoHud pelos repositórios oficiais da distribuição; Heroic e Bottles pelo Flathub. Assim dá para abrir jogos de qualquer origem.
+  - **Saúde do PC:** atualizações, firewall, criptografia, discos (SMART), espaço, memória, bateria, temperatura e serviços com falha, com reparos de DNS, impressão, arquivos temporários, pacotes e rede. A BIOS aparece só como informação, e o programa não verifica atualização dela. Pontos de restauração aparecem só como sugestão (Timeshift).
+  - **Drivers:** confere cada peça e o firmware e instala os drivers adicionais que o próprio Ubuntu recomenda (por exemplo NVIDIA), sempre de fonte oficial.
+  - A senha de administrador é pedida uma vez pelo pkexec, e o auxiliar só aceita uma lista fechada de arquivos, serviços, pacotes e comandos.
+
 ## [1.6.0] - 2026-11-23
 
 ### Adicionado

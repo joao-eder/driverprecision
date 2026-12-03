@@ -41,7 +41,10 @@ from pathlib import Path
 
 VERSION = "1.6.0"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DriverPrecision/" + VERSION
-BASE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DriverPrecision"
+if sys.platform.startswith("linux"):  # padrão XDG: ~/.local/share/DriverPrecision
+    BASE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "DriverPrecision"
+else:
+    BASE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DriverPrecision"
 CACHE = BASE / "cache"
 OUT = Path.cwd() / "DriverPrecision_saida"
 STATE = OUT / "ultimo_scan.json"
@@ -1776,8 +1779,18 @@ def cmd_instalar(args) -> None:
 
 
 def main() -> None:
+    if sys.platform.startswith("linux"):
+        if sys.argv[1:2] == ["--raiz"]:  # auxiliar de administrador, aberto pelo pkexec
+            import driverprecision_linux_raiz
+            sys.exit(driverprecision_linux_raiz.servir())
+        if sys.argv[1:2] == ["--version"]:
+            print(f"DriverPrecision {VERSION}")
+            return
+        from driverprecision_gui import run_gui
+        run_gui()
+        return
     if os.name != "nt":
-        sys.exit("Somente Windows.")
+        sys.exit("Somente Windows e Linux.")
     ap = argparse.ArgumentParser(prog="driverprecision", description="Identifica o hardware e localiza o driver correto.")
     ap.add_argument("--version", action="version", version=f"DriverPrecision {VERSION}")
     sub = ap.add_subparsers(dest="cmd")

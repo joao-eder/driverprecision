@@ -37,7 +37,7 @@ ICONES = {"drivers": "", "jogos": "", "otimiza": "", "escudo": "", "
 def _fontes(root: tk.Tk) -> None:
     global FONTE, ICONE
     fam = set(tkfont.families(root))
-    for f in ("Segoe UI Variable Text", "Segoe UI", "Inter", "DejaVu Sans"):
+    for f in ("Segoe UI Variable Text", "Segoe UI", "Inter", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans"):
         if f in fam:
             FONTE = f
             break
@@ -159,10 +159,18 @@ def lista(parent, **kw) -> tuple[tk.Frame, ttk.Treeview]:
 
 # ---------------------------------------------------------------- janela com menu lateral
 
+def esc_tela(root: tk.Tk) -> float:
+    """Escala da tela (1 = 100%, 1.5 = 150%...)."""
+    try:
+        return root.winfo_fpixels("1i") / 96
+    except Exception:
+        return 1.0
+
+
 class Janela:
     """Menu lateral fixo à esquerda e uma página por item; só a página escolhida aparece."""
 
-    def __init__(self, root: tk.Tk, versao: str, admin: bool) -> None:
+    def __init__(self, root: tk.Tk, versao: str, admin: bool | tuple[bool, str]) -> None:
         self.root = root
         self.lado = tk.Frame(root, bg=LATERAL, width=232)
         self.lado.pack(side="left", fill="y")
@@ -174,7 +182,7 @@ class Janela:
         marca = tk.Frame(self.lado, bg=LATERAL)
         marca.pack(fill="x", padx=20, pady=(24, 28))
         try:  # logo do app; tamanho conforme a escala da tela (100%, 150%, 200%)
-            esc = root.winfo_fpixels("1i") / 96
+            esc = esc_tela(root)
             arq = recurso(f"logo_{88 if esc >= 1.75 else 66 if esc >= 1.25 else 44}.png")
             self._logo = tk.PhotoImage(file=str(arq))  # guardado no objeto: o Tk não segura a imagem sozinho
             logo = tk.Label(marca, image=self._logo, bg=LATERAL, bd=0)
@@ -189,7 +197,10 @@ class Janela:
 
         rodape = tk.Frame(self.lado, bg=LATERAL)
         rodape.pack(side="bottom", fill="x", padx=20, pady=18)
-        cor, txt_adm = (VERDE, "Administrador") if admin else (LARANJA, "Sem administrador")
+        if isinstance(admin, tuple):  # (verde?, texto) vindo da plataforma
+            cor, txt_adm = (VERDE if admin[0] else LARANJA), admin[1]
+        else:
+            cor, txt_adm = (VERDE, "Administrador") if admin else (LARANJA, "Sem administrador")
         linha = tk.Frame(rodape, bg=LATERAL)
         linha.pack(anchor="w")
         tk.Label(linha, text="●", bg=LATERAL, fg=cor, font=(FONTE, 9)).pack(side="left")
@@ -199,6 +210,16 @@ class Janela:
         self.itens: dict[str, dict] = {}
         self.paginas: dict[str, tk.Frame] = {}
         self.atual: str | None = None
+        self._tam_icone = 44 if esc_tela(root) >= 1.75 else 33 if esc_tela(root) >= 1.25 else 22
+
+    def _imagens_icone(self, chave: str) -> dict | None:
+        """Sem a fonte de ícones do Windows (Linux): ícones em PNG, um por estado (normal, mouse em cima, ativo)."""
+        if ICONE:
+            return None
+        try:
+            return {e: tk.PhotoImage(file=str(recurso(f"icones/{chave}_{e}_{self._tam_icone}.png"))) for e in "nha"}
+        except Exception:
+            return None
 
     def pagina(self, chave: str, titulo: str, descricao: str) -> ttk.Frame:
         item = tk.Frame(self.lado, bg=LATERAL, cursor="hand2")
@@ -207,8 +228,12 @@ class Janela:
         barra.pack(side="left", fill="y")
         corpo = tk.Frame(item, bg=LATERAL, padx=12, pady=10)
         corpo.pack(side="left", fill="both", expand=True)
-        ic = tk.Label(corpo, text=ICONES.get(chave, "•") if ICONE else "•", bg=LATERAL, fg=SUAVE,
-                      font=(ICONE, 16) if ICONE else (FONTE, 14), width=2)
+        imgs = self._imagens_icone(chave)
+        if imgs:
+            ic = tk.Label(corpo, image=imgs["n"], bg=LATERAL, bd=0, width=self._tam_icone + 6)
+        else:
+            ic = tk.Label(corpo, text=ICONES.get(chave, "•") if ICONE else "•", bg=LATERAL, fg=SUAVE,
+                          font=(ICONE, 16) if ICONE else (FONTE, 14), width=2)
         ic.pack(side="left")
         tx = tk.Frame(corpo, bg=LATERAL)
         tx.pack(side="left", padx=(10, 0))
@@ -217,7 +242,7 @@ class Janela:
         t2 = tk.Label(tx, text=descricao, bg=LATERAL, fg=APAGADO, font=(FONTE, 8))
         t2.pack(anchor="w")
         widgets = [item, corpo, ic, tx, t1, t2]
-        self.itens[chave] = {"w": widgets, "barra": barra, "ic": ic, "t1": t1}
+        self.itens[chave] = {"w": widgets, "barra": barra, "ic": ic, "t1": t1, "imgs": imgs}
         for w in widgets:
             w.bind("<Button-1>", lambda _e, c=chave: self.mostrar(c))
             w.bind("<Enter>", lambda _e, c=chave: self._pinta(c, hover=True))
@@ -233,7 +258,10 @@ class Janela:
         for w in i["w"]:
             w.configure(bg=bg)
         i["barra"].configure(bg=AZUL if ativo else bg)
-        i["ic"].configure(fg=AZUL if ativo else (TEXTO if hover else SUAVE))
+        if i["imgs"]:
+            i["ic"].configure(image=i["imgs"]["a" if ativo else ("h" if hover else "n")])
+        else:
+            i["ic"].configure(fg=AZUL if ativo else (TEXTO if hover else SUAVE))
         i["t1"].configure(fg=TEXTO if ativo or hover else SUAVE)
 
     def mostrar(self, chave: str) -> None:

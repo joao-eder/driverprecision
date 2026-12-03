@@ -1,0 +1,170 @@
+name: Integração (Linux real)
+
+# Testa de verdade em Ubuntu descartáveis (com systemd e pkexec de verdade): aplica e desfaz cada ajuste e confere
+# com as ferramentas do próprio sistema, instala os componentes de jogos (inclusive Flathub), roda a Saúde do PC,
+# a verificação de drivers e a janela. Confere também Debian, Fedora e Arch, e gera o executável para Linux.
+on:
+  push:
+    branches: [main, linux]
+    paths: ["driverprecision*.py", "assets/**", "tests/integracao_linux.py", "tests/test_linux.py",
+            ".github/workflows/integracao_linux.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      PRINTS: ${{ github.workspace }}/prints
+      XDG_CURRENT_DESKTOP: ubuntu:GNOME
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar (pkexec liberado para o usuário de teste, que não tem quem digite a senha)
+        run: |
+          sudo apt-get update -q
+          PK=pkexec; apt-cache show pkexec >/dev/null 2>&1 || PK=policykit-1
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $PK python3-tk xvfb \
+            xauth dbus-x11 imagemagick gsettings-desktop-schemas gnome-settings-daemon-common dconf-gsettings-backend \
+            dconf-cli ufw ubuntu-drivers-common udisks2 power-profiles-daemon
+          sudo mkdir -p /etc/polkit-1/rules.d /etc/polkit-1/localauthority/50-local.d
+          echo 'polkit.addRule(function(a, s) { if (s.user == "runner") return polkit.Result.YES; });' \
+            | sudo tee /etc/polkit-1/rules.d/00-teste-runner.rules
+          printf '[teste]\nIdentity=unix-user:runner\nAction=*\nResultAny=yes\nResultInactive=yes\nResultActive=yes\n' \
+            | sudo tee /etc/polkit-1/localauthority/50-local.d/00-teste-runner.pkla
+          sudo systemctl restart polkit || true
+          pkexec --version
+          pkexec /usr/bin/id -u
+          /usr/bin/python3 --version
+
+      - name: Testes unitários
+        run: /usr/bin/python3 -m unittest discover -s tests -v
+
+      - name: Otimização (aplicar, conferir no sistema e desfazer)
+        if: always()
+        run: dbus-run-session -- /usr/bin/python3 tests/integracao_linux.py otimiza
+      - name: Saúde do PC (diagnóstico e reparos)
+        if: always()
+        run: /usr/bin/python3 tests/integracao_linux.py saude
+      - name: Drivers (verificação real)
+        if: always()
+        run: /usr/bin/python3 tests/integracao_linux.py drivers
+      - name: Interface (janela real)
+        if: always()
+        run: xvfb-run -a -s "-screen 0 1280x860x24" dbus-run-session -- /usr/bin/python3 tests/integracao_linux.py gui
+      - name: Componentes de jogos (instalação real, inclusive Flathub)
+        if: always()
+        run: /usr/bin/python3 tests/integracao_linux.py jogos
+      - name: Nada do programa ficou no sistema
+        if: always()
+        run: |
+          sobra=$(sudo find /etc -name '*driverprecision*' 2>/dev/null || true)
+          echo "$sobra"
+          test -z "$sobra"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas-${{ matrix.os }}
+          path: prints/
+          if-no-files-found: ignore
+
+  outras-distros:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - imagem: debian:12
+            familia: apt
+            preparar: apt-get update -q && apt-get install -y -q python3 udev systemd
+          - imagem: linuxmintd/mint22-amd64
+            familia: apt
+            preparar: apt-get update -q && apt-get install -y -q python3 udev
+          - imagem: fedora:latest
+            familia: dnf
+            preparar: dnf install -y -q python3 systemd-udev
+          - imagem: archlinux:latest
+            familia: pacman
+            preparar: pacman -Syu --noconfirm python
+          - imagem: archlinux:latest
+            familia: pacman
+            multilib: true
+            preparar: >-
+              printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf && pacman -Syu --noconfirm python
+    name: ${{ matrix.imagem }}${{ matrix.multilib && ' (multilib)' || '' }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.imagem }}
+    timeout-minutes: 30
+    env:
+      GITHUB_ACTIONS: "true"
+      FAMILIA_ESPERADA: ${{ matrix.familia }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar
+        run: ${{ matrix.preparar }}
+      - name: Detecção, nomes dos pacotes e telas
+        run: python3 tests/integracao_linux.py distro
+
+  executavel:
+    runs-on: ubuntu-22.04  # o mais antigo suportado: o executável roda nele e em todos os mais novos
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Preparar
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends pkexec xvfb xauth \
+            dbus-x11 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            policykit-1 xvfb xauth dbus-x11
+          sudo mkdir -p /etc/polkit-1/localauthority/50-local.d /etc/polkit-1/rules.d
+          printf '[teste]\nIdentity=unix-user:runner\nAction=*\nResultAny=yes\nResultInactive=yes\nResultActive=yes\n' \
+            | sudo tee /etc/polkit-1/localauthority/50-local.d/00-teste-runner.pkla
+          echo 'polkit.addRule(function(a, s) { if (s.user == "runner") return polkit.Result.YES; });' \
+            | sudo tee /etc/polkit-1/rules.d/00-teste-runner.rules
+          sudo systemctl restart polkit || true
+          python -c "import tkinter; print('tk', tkinter.TkVersion)"
+          python -m pip install pyinstaller==6.11.1
+      - name: Gerar o executável
+        run: |
+          pyinstaller --onefile --noconsole --name DriverPrecision --add-data "assets:assets" \
+            --hidden-import driverprecision_gui --hidden-import driverprecision_abas --hidden-import driverprecision_tema \
+            --hidden-import driverprecision_plataforma --hidden-import driverprecision_linux \
+            --hidden-import driverprecision_linux_raiz --hidden-import driverprecision_linux_otimiza \
+            --hidden-import driverprecision_linux_saude --hidden-import driverprecision_linux_jogos \
+            --hidden-import driverprecision_linux_drivers driverprecision.py
+          ls -l dist/
+      - name: O executável responde
+        run: ./dist/DriverPrecision --version
+      - name: A janela abre e fica aberta (sem erro)
+        run: |
+          set +e
+          timeout 25 xvfb-run -a ./dist/DriverPrecision > janela.log 2>&1
+          rc=$?
+          cat janela.log
+          test $rc -eq 124 || { echo "a janela fechou sozinha (código $rc)"; exit 1; }
+          ! grep -q Traceback janela.log
+      - name: Auxiliar de administrador pelo pkexec (o mesmo caminho do PC do usuário)
+        run: |
+          out=$(printf '{"op":"ping"}\n{"op":"comando","id":"systemd_recarregar"}\n{"op":"apagar","caminho":"/etc/passwd"}\n' \
+                | pkexec "$PWD/dist/DriverPrecision" --raiz)
+          echo "$out"
+          echo "$out" | sed -n 1p | grep -q '"pronto": *true'
+          test "$(echo "$out" | grep -c '"ok": *true')" -eq 2
+          echo "$out" | grep -q '"erro": "recusado: arquivo fora da lista permitida: /etc/passwd"'
+          test -s /etc/passwd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DriverPrecision-linux
+          path: dist/DriverPrecision

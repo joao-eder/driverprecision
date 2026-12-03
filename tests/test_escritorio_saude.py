@@ -7,6 +7,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    import winreg  # noqa: F401  (só existe no Windows)
+except ImportError:
+    raise unittest.SkipTest("testes do Windows: só rodam no Windows") from None
 import driverprecision_otimiza as ot  # noqa: E402
 import driverprecision_saude as sd  # noqa: E402
 from test_otimiza_jogos import RegistroFalso  # noqa: E402
