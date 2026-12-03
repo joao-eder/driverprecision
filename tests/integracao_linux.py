@@ -349,14 +349,13 @@ def t_distro() -> None:
     for n in sorted(nomes):
         if n.endswith(":i386") and "i386" not in lx.arquiteturas_extras():
             continue
-        check(lx.disponivel(n, fam), f"pacote existe no repositório oficial: {n}")
+        if lx.disponivel(n, fam):
+            ok(f"pacote existe no repositório oficial: {n}")
+        else:  # o que importa: a tela não pode oferecer instalar algo que não existe (conferido abaixo)
+            aviso(f"{n} fora dos repositórios ligados desta distribuição")
     for cid in jg.ALTERNATIVA_FLATPAK:
         if not jg.pacotes(cid, fam):
             print(f"   {cid}: fora dos repositórios ligados, vai pelo Flathub")
-    for cid, por_fam in jg.PACOTES.items():
-        fora = [n for n in por_fam.get(fam, []) if not n.endswith(":i386") and not lx.disponivel(n, fam)]
-        if fora and cid not in jg.ALTERNATIVA_FLATPAK:
-            aviso(f"{cid}: {fora} fora dos repositórios ligados desta distribuição (a tela avisa e não oferece instalar)")
     for perfil in ("jogos", "escritorio"):
         lst = ot.listar(perfil)
         check(len(lst) == len(ot.do_perfil(perfil)), f"{perfil}: {len(lst)} ajustes listados sem erro")
@@ -366,6 +365,9 @@ def t_distro() -> None:
         print(f"    {i['status']:<13} inst={i['instalavel']!s:<5} {i['nome'][:44]:<44} {i['detalhe'][:70]}")
         if i["status"] == "FALTA" and not i["instalavel"] and i["id"] != "i386":
             check("repositórios" in i["detalhe"], f"{i['id']}: a tela explica por que não dá para instalar")
+        if i["instalavel"] and i["id"] in jg.PACOTES and jg.pacotes(i["id"], fam):
+            fora = [n for n in jg.pacotes(i["id"], fam) if not n.endswith(":i386") and not lx.disponivel(n, fam)]
+            check(not fora, f"{i['id']}: só é oferecido para instalar porque o pacote existe" + (f" (faltam {fora})" if fora else ""))
     check(bool(sd.avaliar(sd.diagnostico(), lx.ambiente())), "saúde: diagnóstico sem erro")
 
 
