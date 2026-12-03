@@ -87,8 +87,9 @@ PACOTES = {
     "gamemode": {"apt": ["gamemode"], "dnf": ["gamemode"], "pacman": ["gamemode"]},
     "mangohud": {"apt": ["mangohud"], "dnf": ["mangohud"], "pacman": ["mangohud"]},
 }
-FLATPAK = {"heroic": "com.heroicgameslauncher.hgl", "bottles": "com.usebottles.bottles",
-           "steam_flatpak": "com.valvesoftware.Steam"}
+FLATPAK = {"heroic": "com.heroicgameslauncher.hgl", "bottles": "com.usebottles.bottles"}
+# fora dos repositórios ligados (Debian sem 'contrib', Arch sem 'multilib', Fedora sem RPM Fusion): versão oficial no Flathub
+ALTERNATIVA_FLATPAK = {"steam": "com.valvesoftware.Steam", "lutris": "net.lutris.Lutris"}
 PRECISA_I386 = {"steam", "wine"}  # no Ubuntu/Debian, só instalam com a arquitetura de 32 bits ligada
 
 
@@ -97,8 +98,8 @@ def pacotes(cid: str, fam: str | None = None) -> list[str]:
     if cid == "vulkan":
         return _pkgs_vulkan(fam)
     p = list(PACOTES.get(cid, {}).get(fam, []))
-    if cid == "steam" and p and not lx.disponivel(p[0], fam):
-        return []  # fora dos repositórios ligados (Debian sem 'contrib', Arch sem 'multilib'): a Steam vai pelo Flathub
+    if cid in ALTERNATIVA_FLATPAK and p and not lx.disponivel(p[0], fam):
+        return []  # fora dos repositórios ligados: vai pelo Flathub
     return p
 
 
@@ -147,9 +148,8 @@ def _ck_vulkan():
 def _ck_steam():
     if lx.tem("steam") or "com.valvesoftware.Steam" in _flatpaks() or os.path.exists("/snap/bin/steam"):
         return "OK", "instalada"
-    fam = lx.familia()
-    if not pacotes("steam", fam):
-        return "FALTA", "instalar pelo Flathub"
+    if not pacotes("steam", lx.familia()):
+        return "FALTA", "não instalada (vai pelo Flathub)"
     return "FALTA", "não instalada"
 
 
@@ -176,6 +176,9 @@ def _ck_bin(prog: str, flatpak: str | None = None):
     def f():
         if lx.tem(prog) or (flatpak and flatpak in _flatpaks()):
             return "OK", "instalado"
+        cid = next((k for k, v in ALTERNATIVA_FLATPAK.items() if v == flatpak), None)
+        if cid and not pacotes(cid, lx.familia()):
+            return "FALTA", "não instalado (vai pelo Flathub)"
         return "FALTA", "não instalado"
     return f
 
@@ -256,8 +259,8 @@ def _instalavel(c: dict, st: str) -> bool:
         return fam == "apt"
     if c.get("flatpak"):
         return lx.tem("flatpak") or fam in ("apt", "dnf", "pacman")
-    if c["id"] == "steam" and not pacotes("steam", fam):
-        return lx.tem("flatpak") or fam in ("apt", "dnf", "pacman")  # Steam pelo Flathub
+    if c["id"] in ALTERNATIVA_FLATPAK and not pacotes(c["id"], fam):
+        return lx.tem("flatpak") or fam in ("apt", "dnf", "pacman")  # pelo Flathub
     return bool(pacotes(c["id"], fam)) and not _fora_do_repositorio(c["id"], fam)
 
 
@@ -323,9 +326,10 @@ def instalar_um(cid: str) -> tuple[bool, bool, str]:
         _instalar_flatpak(FLATPAK[cid])
         return FLATPAK[cid] in _flatpaks(), False, "instalado pelo Flathub"
     nomes = pacotes(cid, fam)
-    if cid == "steam" and not nomes:
-        _instalar_flatpak(FLATPAK["steam_flatpak"])
-        return FLATPAK["steam_flatpak"] in _flatpaks(), False, "Steam instalada pelo Flathub"
+    if cid in ALTERNATIVA_FLATPAK and not nomes:
+        app = ALTERNATIVA_FLATPAK[cid]
+        _instalar_flatpak(app)
+        return app in _flatpaks(), False, "instalado pelo Flathub (não está nos repositórios ligados)"
     if not nomes or _fora_do_repositorio(cid, fam):
         return False, False, "pacote não disponível nos repositórios ligados desta distribuição"
     if fam == "apt" and (cid in PRECISA_I386 or any(n.endswith(":i386") for n in nomes)) and not _i386_ligado():

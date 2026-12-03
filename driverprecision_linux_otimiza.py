@@ -3,7 +3,7 @@ Motor dos ajustes no Linux: telas "Otimização" (jogos) e "Escritório". Mesma 
 (AJUSTES, POR_ID, do_perfil, listar, aplicar, desfazer, aplicados, ambiente, bloqueado).
 
 Regras:
-- O programa nunca edita arquivo do sistema: cria os PRÓPRIOS arquivos ("99-driverprecision...") nas pastas
+- O programa nunca edita arquivo do sistema: cria os PRÓPRIOS arquivos ("zz-driverprecision...", lidos por último para que o ajuste valha) nas pastas
   de configuração extra (conf.d). Desfazer apaga o arquivo e devolve o valor que estava antes.
 - Antes de aplicar, o estado original de cada parte vai para um backup em JSON; aplicar duas vezes não
   sobrescreve o original. Se algo falhar no meio, o que já tinha sido feito é desfeito na hora.
@@ -25,16 +25,16 @@ import driverprecision_linux as lx
 BACKUP = dp.BASE / "otimizacao_backup.json"
 RAIZ = lx.RAIZ
 
-LOGIND_TAMPA = "/etc/systemd/logind.conf.d/99-driverprecision-tampa.conf"
-LOGIND_BOTOES = "/etc/systemd/logind.conf.d/99-driverprecision-botoes.conf"
-SYSCTL_SPLIT = "/etc/sysctl.d/99-driverprecision-split-lock.conf"
-SYSCTL_MAP = "/etc/sysctl.d/99-driverprecision-map-count.conf"
-SYSCTL_ZRAM = "/etc/sysctl.d/99-driverprecision-zram.conf"
+LOGIND_TAMPA = "/etc/systemd/logind.conf.d/zz-driverprecision-tampa.conf"
+LOGIND_BOTOES = "/etc/systemd/logind.conf.d/zz-driverprecision-botoes.conf"
+SYSCTL_SPLIT = "/etc/sysctl.d/zz-driverprecision-split-lock.conf"
+SYSCTL_MAP = "/etc/sysctl.d/zz-driverprecision-map-count.conf"
+SYSCTL_ZRAM = "/etc/sysctl.d/zz-driverprecision-zram.conf"
 # o NetworkManager lê conf.d em ordem alfabética e o último vence: "zz" fica depois do default-wifi-powersave-on.conf
 NM_WIFI = "/etc/NetworkManager/conf.d/zz-driverprecision-wifi.conf"
-UDEV_USB = "/etc/udev/rules.d/99-driverprecision-usb.rules"
-ZRAM_CONF = "/etc/systemd/zram-generator.conf.d/99-driverprecision.conf"
-APT_AUTO = "/etc/apt/apt.conf.d/99-driverprecision-atualizacoes"
+UDEV_USB = "/etc/udev/rules.d/zz-driverprecision-usb.rules"
+ZRAM_CONF = "/etc/systemd/zram-generator.conf.d/zz-driverprecision.conf"
+APT_AUTO = "/etc/apt/apt.conf.d/zz-driverprecision-atualizacoes"
 CHROME_POL = {"google-chrome": "/etc/opt/chrome/policies/managed/driverprecision.json",
               "chromium": "/etc/chromium/policies/managed/driverprecision.json",
               "chromium-browser": "/etc/chromium-browser/policies/managed/driverprecision.json"}

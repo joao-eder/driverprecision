@@ -40,6 +40,10 @@ def sudo(*args: str, timeout: int = 600) -> tuple[int, str]:
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
+# o que o systemd roda no boot para aplicar /etc/sysctl.d (mesma ordem de leitura do reinício)
+SYSCTL_BOOT = next((p for p in ("/usr/lib/systemd/systemd-sysctl", "/lib/systemd/systemd-sysctl") if os.path.exists(p)),
+                   "/usr/lib/systemd/systemd-sysctl")
+
 dp.set_logger(lambda m: print("      " + m, flush=True) if m.strip() else None)
 
 
@@ -78,12 +82,12 @@ def _conferir_real(aid: str, ot, lx) -> None:
         for k, v in dele.items():
             check(nossa.get(k) == v, f"{aid}: {k}={v} segundo o systemd, {nossa.get(k)} na nossa leitura")
     if aid in ("split_lock", "max_map_count"):
-        rc, out = sudo("sysctl", "--system")
+        rc, out = sudo(SYSCTL_BOOT)
         chave = {"split_lock": "kernel.split_lock_mitigate", "max_map_count": "vm.max_map_count"}[aid]
         v = lx.sysctl_ler(chave)
         alvo = 0 if aid == "split_lock" else ot.MAP_COUNT
         check(rc == 0 and (v == alvo if aid == "split_lock" else v >= alvo),
-              f"{aid}: depois de 'sysctl --system' (igual a reiniciar) {chave}={v}")
+              f"{aid}: depois de reaplicar os arquivos como no boot (systemd-sysctl) {chave}={v}")
     if aid == "usb_suspend":
         if subprocess.run(["udevadm", "verify", "--help"], capture_output=True).returncode != 0:
             aviso("usb_suspend: 'udevadm verify' não existe nesta versão do systemd (regra conferida pelo estado)")
@@ -126,7 +130,7 @@ def t_otimiza() -> None:
     lx.tem_bateria = lambda: True  # máquina de teste não tem bateria: força os ajustes de notebook para testá-los
     print("  usuário:", os.getuid(), "| modo admin:", lx.modo_admin(), "| desktop:", lx.desktop(), "|", lx.distro())
     check(lx.modo_admin() == "pkexec", "o app vai pedir permissão pelo pkexec (como no PC do usuário)")
-    sudo("sysctl", "--system")  # ponto de partida = o que os arquivos do sistema mandam (como logo depois de ligar)
+    sudo(SYSCTL_BOOT)  # ponto de partida = o que os arquivos do sistema mandam (como logo depois de ligar)
     testados = 0
     for a in ot.AJUSTES:
         aid = a["id"]
@@ -150,7 +154,7 @@ def t_otimiza() -> None:
                 pass
             continue
         if aid in ("split_lock", "max_map_count"):
-            sudo("sysctl", "--system")  # como num reinício: os arquivos que ficaram valem
+            sudo(SYSCTL_BOOT)  # como num reinício: os arquivos que ficaram valem
         depois, e2 = _foto(lx, ot, raiz), ot.estado(a)
         dif = {k: (antes[k], depois[k]) for k in antes if antes[k] != depois[k]}
         check(not dif and e2 == e0, f"{aid}: desfazer -> {r2} | voltou ao original" + (f" DIFERENÇAS: {dif}" if dif else "")
@@ -346,6 +350,13 @@ def t_distro() -> None:
         if n.endswith(":i386") and "i386" not in lx.arquiteturas_extras():
             continue
         check(lx.disponivel(n, fam), f"pacote existe no repositório oficial: {n}")
+    for cid in jg.ALTERNATIVA_FLATPAK:
+        if not jg.pacotes(cid, fam):
+            print(f"   {cid}: fora dos repositórios ligados, vai pelo Flathub")
+    for cid, por_fam in jg.PACOTES.items():
+        fora = [n for n in por_fam.get(fam, []) if not n.endswith(":i386") and not lx.disponivel(n, fam)]
+        if fora and cid not in jg.ALTERNATIVA_FLATPAK:
+            aviso(f"{cid}: {fora} fora dos repositórios ligados desta distribuição (a tela avisa e não oferece instalar)")
     for perfil in ("jogos", "escritorio"):
         lst = ot.listar(perfil)
         check(len(lst) == len(ot.do_perfil(perfil)), f"{perfil}: {len(lst)} ajustes listados sem erro")
@@ -353,6 +364,8 @@ def t_distro() -> None:
     check(len(itens) == len(jg.COMPONENTES), f"jogos: {len(itens)} componentes verificados sem erro")
     for i in itens:
         print(f"    {i['status']:<13} inst={i['instalavel']!s:<5} {i['nome'][:44]:<44} {i['detalhe'][:70]}")
+        if i["status"] == "FALTA" and not i["instalavel"] and i["id"] != "i386":
+            check("repositórios" in i["detalhe"], f"{i['id']}: a tela explica por que não dá para instalar")
     check(bool(sd.avaliar(sd.diagnostico(), lx.ambiente())), "saúde: diagnóstico sem erro")
 
 

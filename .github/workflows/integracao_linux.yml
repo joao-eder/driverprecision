@@ -1,6 +1,6 @@
 name: Integração (Linux real)
 
-# Testa de verdade em Ubuntu descartáveis (com systemd e pkexec de verdade): aplica e desfaz cada ajuste e confere
+# Testa de verdade em Ubuntu 24.04 descartável (com systemd e pkexec de verdade): aplica e desfaz cada ajuste e confere
 # com as ferramentas do próprio sistema, instala os componentes de jogos (inclusive Flathub), roda a Saúde do PC,
 # a verificação de drivers e a janela. Confere também Debian, Fedora e Arch, e gera o executável para Linux.
 on:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-22.04]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -31,15 +31,12 @@ jobs:
       - name: Preparar (pkexec liberado para o usuário de teste, que não tem quem digite a senha)
         run: |
           sudo apt-get update -q
-          PK=pkexec; apt-cache show pkexec >/dev/null 2>&1 || PK=policykit-1
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $PK python3-tk xvfb \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends pkexec python3-tk xvfb \
             xauth dbus-x11 imagemagick gsettings-desktop-schemas gnome-settings-daemon-common dconf-gsettings-backend \
             dconf-cli ufw ubuntu-drivers-common udisks2 power-profiles-daemon
-          sudo mkdir -p /etc/polkit-1/rules.d /etc/polkit-1/localauthority/50-local.d
+          sudo mkdir -p /etc/polkit-1/rules.d
           echo 'polkit.addRule(function(a, s) { if (s.user == "runner") return polkit.Result.YES; });' \
             | sudo tee /etc/polkit-1/rules.d/00-teste-runner.rules
-          printf '[teste]\nIdentity=unix-user:runner\nAction=*\nResultAny=yes\nResultInactive=yes\nResultActive=yes\n' \
-            | sudo tee /etc/polkit-1/localauthority/50-local.d/00-teste-runner.pkla
           sudo systemctl restart polkit || true
           pkexec --version
           pkexec /usr/bin/id -u
@@ -82,7 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - imagem: debian:12
+          - imagem: debian:13
             familia: apt
             preparar: apt-get update -q && apt-get install -y -q python3 udev systemd
           - imagem: linuxmintd/mint22-amd64
@@ -115,7 +112,7 @@ jobs:
         run: python3 tests/integracao_linux.py distro
 
   executavel:
-    runs-on: ubuntu-22.04  # o mais antigo suportado: o executável roda nele e em todos os mais novos
+    runs-on: ubuntu-24.04  # o mais antigo suportado: o executável roda nele e nos mais novos
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -125,12 +122,8 @@ jobs:
       - name: Preparar
         run: |
           sudo apt-get update -q
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends pkexec xvfb xauth \
-            dbus-x11 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            policykit-1 xvfb xauth dbus-x11
-          sudo mkdir -p /etc/polkit-1/localauthority/50-local.d /etc/polkit-1/rules.d
-          printf '[teste]\nIdentity=unix-user:runner\nAction=*\nResultAny=yes\nResultInactive=yes\nResultActive=yes\n' \
-            | sudo tee /etc/polkit-1/localauthority/50-local.d/00-teste-runner.pkla
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends pkexec xvfb xauth dbus-x11
+          sudo mkdir -p /etc/polkit-1/rules.d
           echo 'polkit.addRule(function(a, s) { if (s.user == "runner") return polkit.Result.YES; });' \
             | sudo tee /etc/polkit-1/rules.d/00-teste-runner.rules
           sudo systemctl restart polkit || true

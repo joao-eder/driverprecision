@@ -3,7 +3,7 @@ Auxiliar de administrador do DriverPrecision no Linux.
 
 A janela roda como usuário comum. O que precisa de root passa por este processo, aberto UMA vez
 pelo pkexec (a senha é pedida pela janela do próprio sistema). Ele só faz o que está nas listas abaixo:
-- grava/apaga apenas os arquivos de ARQUIVOS (todos do próprio programa, "99-driverprecision...");
+- grava/apaga apenas os arquivos de ARQUIVOS (todos do próprio programa, "zz-driverprecision...");
 - muda apenas as chaves de kernel de SYSCTL;
 - usa systemctl só nas unidades de UNIDADES;
 - instala/remove só os pacotes de PACOTES, dos repositórios oficiais já configurados no sistema;
@@ -23,18 +23,18 @@ import subprocess
 import sys
 
 ARQUIVOS = {
-    "/etc/systemd/logind.conf.d/99-driverprecision-tampa.conf",
-    "/etc/systemd/logind.conf.d/99-driverprecision-botoes.conf",
-    "/etc/sysctl.d/99-driverprecision-split-lock.conf",
-    "/etc/sysctl.d/99-driverprecision-map-count.conf",
-    "/etc/sysctl.d/99-driverprecision-zram.conf",
+    "/etc/systemd/logind.conf.d/zz-driverprecision-tampa.conf",
+    "/etc/systemd/logind.conf.d/zz-driverprecision-botoes.conf",
+    "/etc/sysctl.d/zz-driverprecision-split-lock.conf",
+    "/etc/sysctl.d/zz-driverprecision-map-count.conf",
+    "/etc/sysctl.d/zz-driverprecision-zram.conf",
     "/etc/NetworkManager/conf.d/zz-driverprecision-wifi.conf",
-    "/etc/udev/rules.d/99-driverprecision-usb.rules",
-    "/etc/systemd/zram-generator.conf.d/99-driverprecision.conf",
+    "/etc/udev/rules.d/zz-driverprecision-usb.rules",
+    "/etc/systemd/zram-generator.conf.d/zz-driverprecision.conf",
     "/etc/opt/chrome/policies/managed/driverprecision.json",
     "/etc/chromium/policies/managed/driverprecision.json",
     "/etc/chromium-browser/policies/managed/driverprecision.json",
-    "/etc/apt/apt.conf.d/99-driverprecision-atualizacoes",
+    "/etc/apt/apt.conf.d/zz-driverprecision-atualizacoes",
 }
 # pastas que podem ser criadas para receber um desses arquivos (nunca apagadas)
 PASTAS = {os.path.dirname(a) for a in ARQUIVOS}

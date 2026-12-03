@@ -270,6 +270,18 @@ class TestGsettings(unittest.TestCase):
 
 
 @unittest.skipUnless(LINUX, "só no Linux")
+class TestOrdemDosArquivos(unittest.TestCase):
+    def test_arquivos_de_conf_d_sao_lidos_por_ultimo(self):
+        """Pastas .d são lidas em ordem alfabética e o último vence: um '99-sysctl.conf' (ou de fabricante) não pode
+        desfazer o ajuste depois de reiniciar."""
+        for a in raiz.ARQUIVOS:
+            if "/policies/" in a:
+                continue
+            self.assertTrue(os.path.basename(a).startswith("zz-driverprecision"), a)
+            self.assertGreater(os.path.basename(a), "99-sysctl.conf")
+
+
+@unittest.skipUnless(LINUX, "só no Linux")
 class TestLogind(unittest.TestCase):
     def test_ordem_e_padroes(self):
         with tempfile.TemporaryDirectory() as t:
@@ -278,7 +290,8 @@ class TestLogind(unittest.TestCase):
             (usr / "d").mkdir(parents=True)
             (etc / "logind.conf").write_text("[Login]\n#HandleLidSwitch=suspend\nHandlePowerKey=suspend\n")
             (usr / "d" / "50-x.conf").write_text("[Login]\nHandleLidSwitch=lock\n")
-            (etc / "d" / "99-driverprecision-tampa.conf").write_text("[Login]\nHandleLidSwitch=ignore\n")
+            (usr / "d" / "99-fabricante.conf").write_text("[Login]\nHandleLidSwitch=suspend\n")  # nosso "zz-" vem depois
+            (etc / "d" / os.path.basename(ot.LOGIND_TAMPA)).write_text("[Login]\nHandleLidSwitch=ignore\n")
             (etc / "d" / "50-x.conf").write_text("[Login]\nHandleLidSwitchDocked=suspend\n")  # /etc vence o de /usr
             with mock.patch.object(lx, "PRINCIPAIS_LOGIND", [str(etc / "logind.conf")]), \
                     mock.patch.object(lx, "PASTAS_LOGIND", [str(etc / "d"), str(usr / "d")]):

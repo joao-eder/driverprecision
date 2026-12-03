@@ -5,7 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Adicionado
-- **Versão para Linux (em validação).** A mesma janela, com as mesmas cinco telas, roda no Linux (Ubuntu 22.04 e mais novos, Linux Mint, Debian, Fedora e Arch). A versão do Windows não muda.
+- **Versão para Linux (em validação).** A mesma janela, com as mesmas cinco telas, roda no Linux (Ubuntu 24.04 e mais novos; também conferido em Linux Mint 22, Debian 13, Fedora e Arch). A versão do Windows não muda.
   - **Otimização e Escritório:** ajustes de tampa, botões e tela, perfil de energia, Wi-Fi, mouse, USB, memória comprimida (zram), navegadores, firewall e atualizações automáticas. O programa nunca edita arquivos do sistema: só cria arquivos próprios (`99-driverprecision-*`), guarda o valor original e o Desfazer volta exatamente ao que era.
   - **Jogos:** suporte a 32 bits, Vulkan, Steam (com Proton), Wine, Winetricks, Lutris, GameMode e MangoHud pelos repositórios oficiais da distribuição; Heroic e Bottles pelo Flathub. Assim dá para abrir jogos de qualquer origem.
   - **Saúde do PC:** atualizações, firewall, criptografia, discos (SMART), espaço, memória, bateria, temperatura e serviços com falha, com reparos de DNS, impressão, arquivos temporários, pacotes e rede. A BIOS aparece só como informação, e o programa não verifica atualização dela. Pontos de restauração aparecem só como sugestão (Timeshift).
