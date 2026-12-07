@@ -187,7 +187,9 @@ Veja [CONTRIBUTING.md](../CONTRIBUTING.md) para adicionar um fabricante novo. Mu
 
 ## Roadmap
 
-- **Rust.** A próxima versão do DriverPrecision será escrita em Rust, começando pelo Linux (Ubuntu 24.04, pacote `.deb`: Saúde do PC primeiro, só leitura, depois Otimização com o modelo de privilégio do Linux — a interface roda como usuário normal e só a ação privilegiada passa por `pkexec`/polkit). A versão Windows em Python continua recebendo correções até a versão em Rust para Windows a substituir. No Linux não há telas "Drivers" e "Jogos" como no Windows: o equivalente é firmware (`fwupd`/LVFS) e drivers proprietários (`ubuntu-drivers`), e os componentes de jogos viram pacotes do sistema (Vulkan 32 bits, GameMode, MangoHud, Steam/Proton).
+- **Rust nas três plataformas (Windows, Linux, macOS).** A próxima versão do DriverPrecision será escrita em Rust, começando pelo **Linux (Ubuntu 24.04, pacote `.deb`)**: Saúde do PC primeiro, só leitura, depois Otimização com o modelo de privilégio do Linux — a interface roda como usuário normal e só a ação privilegiada passa por `pkexec`/polkit, num binário separado. Em seguida Windows (no lugar desta versão em Python) e macOS.
+- **Arquitetura:** um *core* de domínio sem chamada de sistema (modelo de ajuste, backup transacional, regras de escolha, status) + um módulo *platform* por OS atrás de uma trait + uma UI em `egui` que só desenha o estado e chama casos de uso. `tests/test_integridade.py` é a especificação do *core`; `tests/integracao_windows.py` vira a integração do módulo Windows. Tauri entra apenas se houver mobile ou painel remoto — aí só a UI muda.
+- No Linux não há telas "Drivers" e "Jogos" como no Windows: o equivalente é firmware (`fwupd`/LVFS) e drivers proprietários (`ubuntu-drivers`), e os componentes de jogos viram pacotes do sistema (Vulkan 32 bits, GameMode, MangoHud, Steam/Proton).
 
 ---
 
@@ -201,6 +203,6 @@ Veja [CONTRIBUTING.md](../CONTRIBUTING.md) para adicionar um fabricante novo. Mu
 - The UI and report are in Portuguese (pt-BR). Translations are welcome.
 - **Privacy:** no telemetry and no servers of our own. When you run a scan, the hardware IDs of your devices go to Microsoft (Windows Update and Catalog), the model and Windows version go to Lenovo/HP, and NVIDIA product IDs go to NVIDIA; see [SECURITY.md](../SECURITY.md#rede). The report contains your PC's inventory and serial number; keep it to yourself.
 - **Reversibility:** every tweak records the original value on disk *before* changing anything; a failed apply is rolled back, and a corrupted backup is preserved and reported instead of being overwritten.
-- **Roadmap:** the next version will be written in Rust, starting with Linux (Ubuntu 24.04, `.deb`); the Python/Windows version keeps receiving fixes until then.
+- **Roadmap:** the next version will be written in Rust for Windows, Linux and macOS, starting with Linux (Ubuntu 24.04, `.deb`): a system-free domain core, one platform module per OS, the privileged action in a separate binary, and an `egui` UI. The Python/Windows version keeps receiving fixes until then.
 
 License: MIT.

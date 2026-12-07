@@ -59,4 +59,4 @@ Instalações, otimizações e reparos são mutuamente exclusivos: se duas telas
 
 ## Roadmap
 
-A próxima versão majoritária será escrita em Rust (Windows e Linux), partindo dos contratos que os testes desta versão descrevem. Esta versão em Python recebe correções de segurança até lá.
+A próxima versão majoritária será escrita em Rust para Windows, Linux e macOS — um *core* de domínio sem chamada de sistema, um módulo por plataforma e a ação privilegiada num binário separado —, partindo dos contratos que os testes desta versão descrevem. Esta versão em Python recebe correções de segurança até lá.
