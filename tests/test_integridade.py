@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import winreg_falso  # noqa: E402,F401  - fora do Windows, dá um winreg de mentira aos módulos
+from test_core import dev  # noqa: E402
 
 import driverprecision as dp  # noqa: E402
 import driverprecision_jogos as jg  # noqa: E402
@@ -502,6 +503,60 @@ class ZipSeguro(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         jg._extrair_zip_seguro(p, Path(destino))
                     self.assertEqual([q for q in Path(destino).rglob("*") if q.is_file()], [])
+
+
+# --------------------------------------------------------------------------- catálogo Lenovo em pool
+class FonteLenovo(unittest.TestCase):
+    """O catálogo e os descritores Lenovo são baixados em pool: o resultado tem que chegar à montagem
+    (regressão: o pool devolvia a função em vez do resultado e a fonte quebrava no Windows real)."""
+
+    CATALOGO = (
+        b"<PackageList><package><location>https://download.lenovo.com/pccbbs/mobiles/k1abc.xml</location>"
+        b"<category>Audio</category></package></PackageList>"
+    )
+    DESCRITOR = (
+        b'<?xml version="1.0"?><Package id="abc"><Title>Realtek Audio</Title><Version>1.2.3.4</Version>'
+        b"<ReleaseDate>2026-01-01</ReleaseDate><ExtractCommand>%PACKAGEPATH%\\setup.exe /s</ExtractCommand>"
+        b"<Files><Installer><File><Name>k1abc.exe</Name><CRC>ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789</CRC>"
+        b"<Size>100</Size></File></Installer></Files><_Driver><HardwareID>HDAUDIO\\FUNC_01&amp;VEN_10EC&amp;DEV_0257"
+        b"&amp;SUBSYS_17AA2292&amp;REV_1000</HardwareID><Version>6.0.9235.1^</Version></_Driver></Package>"
+    )
+
+    def test_descritor_vira_candidato(self):
+        vistos = []
+
+        def cached(url, name, ttl_h=0, timeout=180):
+            vistos.append(url)
+            return self.CATALOGO if "catalog/20N2" in url else self.DESCRITOR
+
+        devs = [dev([r"HDAUDIO\FUNC_01&VEN_10EC&DEV_0257&SUBSYS_17AA2292&REV_1000"])]
+        with mock.patch.object(dp, "cached", cached):
+            r = dp.fonte_lenovo({"model": "20N2CTO1WW", "build": 26100, "arch": "AMD64"}, devs, [])
+        self.assertTrue(r.startswith("ok"), r)
+        c = devs[0]["cands"][0]
+        self.assertEqual(c["cid"], "LEN:abc")
+        self.assertEqual(c["url"], "https://download.lenovo.com/pccbbs/mobiles/k1abc.exe")
+        self.assertEqual(c["sha256"], "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789")
+        self.assertTrue(c["version"].startswith("6.0.9235"), c["version"])  # versão do driver, não a do pacote
+        self.assertFalse(c["version_is_pkg"])
+        self.assertEqual(c["match_id"], devs[0]["hwids"][0])
+        self.assertEqual(c["level"], "exato")
+        self.assertEqual(c["extract"], "%PACKAGEPATH%\\setup.exe /s")
+        self.assertIn("https://download.lenovo.com/catalog/20N2_Win11.xml", vistos)
+        self.assertIn("https://download.lenovo.com/pccbbs/mobiles/k1abc.xml", vistos)
+
+    def test_map_no_contexto_devolve_resultados_e_mantem_o_logger(self):
+        import concurrent.futures as cf
+
+        visto = []
+        dp.set_logger(lambda m: visto.append(m))
+        try:
+            with cf.ThreadPoolExecutor(2) as ex:
+                res = list(dp._map_no_contexto(ex, lambda i: (dp.log(f"tarefa {i}"), i * 2)[1], range(4)))
+            self.assertEqual(res, [0, 2, 4, 6])  # resultados, não funções
+            self.assertEqual(visto, [f"tarefa {i}" for i in range(4)])  # e o logger é o da operação
+        finally:
+            dp.set_logger(None)
 
 
 # --------------------------------------------------------------------------- reparos

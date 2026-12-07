@@ -198,9 +198,14 @@ def log(msg: str) -> None:
 def _no_contexto(fn, *a):
     """Envolve uma tarefa de pool com o contexto de quem agendou (inclui o logger da operação).
 
-    O contexto é copiado aqui, na thread que agenda; o pool roda só o que devolver."""
+    O contexto é copiado aqui, na thread que agenda; devolve a função que o pool deve executar."""
     ctx = contextvars.copy_context()
     return lambda: ctx.run(fn, *a)
+
+
+def _map_no_contexto(ex, fn, itens):
+    """ex.map em que cada tarefa roda no pool com o contexto de quem agendou. Devolve os resultados do fn."""
+    return ex.map(lambda t: t(), [_no_contexto(fn, i) for i in itens])
 
 
 def _gravar_atomico(caminho: Path, dados: bytes) -> None:
@@ -751,7 +756,7 @@ def fonte_lenovo(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
         return loc, catg, b
 
     with cf.ThreadPoolExecutor(8) as ex:
-        res = list(ex.map(lambda i: _no_contexto(_safe, baixa, i), pkgs))
+        res = list(_map_no_contexto(ex, lambda i: _safe(baixa, i), pkgs))
     n = 0
     for r in res:
         if not r:
@@ -1464,7 +1469,7 @@ def fonte_catalogo(sysinfo: dict, devs: list[dict], limite: int = 150) -> str:
         _ = meus
 
     with cf.ThreadPoolExecutor(6) as ex:
-        list(ex.map(lambda d: _no_contexto(busca_dev, d), alvo))
+        list(_map_no_contexto(ex, busca_dev, alvo))
     return (
         f"ok - {len(alvo)} dispositivos, {stats['buscas']} buscas; {stats['aceitos']} pacotes confirmados "
         f"pela lista oficial de Hardware IDs, {stats['rejeitados']} rejeitados (ID não confere ou genérico Microsoft)"
