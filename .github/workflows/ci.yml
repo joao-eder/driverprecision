@@ -52,6 +52,8 @@ jobs:
       - name: Compilar
         run: python -m py_compile driverprecision.py driverprecision_gui.py driverprecision_abas.py driverprecision_jogos.py driverprecision_otimiza.py driverprecision_tema.py driverprecision_saude.py
       - name: Dependências de build conferem no Windows (hash de tudo que o PyInstaller precisa aqui)
+        # o build é feito no Python 3.12 (integração e release); Pillow 13 não existe para 3.10
+        if: matrix.python == '3.12'
         run: python -m pip install --require-hashes -r requirements-build.txt
       - name: Testes
         run: python -X utf8 -m unittest discover -s tests -v

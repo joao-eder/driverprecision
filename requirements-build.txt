@@ -1,4 +1,5 @@
-# Dependências do build (PyInstaller) com hash de TODOS os arquivos publicados no PyPI.
+# Dependências do build (PyInstaller, Python 3.12) com hash de TODOS os arquivos publicados no PyPI.
+# Pillow 13 precisa de Python >= 3.11: é por isso que o build (integração e release) usa 3.12.
 # pip install --require-hashes -r requirements-build.txt  — atualize com as versões e hashes do PyPI JSON API.
 # Inclui as dependências condicionais do Windows (pefile, pywin32-ctypes): com --require-hashes TODA
 # dependência precisa estar aqui, senão o pip recusa no runner Windows.
