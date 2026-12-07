@@ -73,11 +73,20 @@ REG = Registro()
 
 
 def _cmd(args: list[str]) -> tuple[int, str]:
+    """Roda uma ferramenta do Windows sem shell. Devolve (código de saída, stdout + stderr): a mensagem de
+    erro do Windows vem no stderr e é ela que explica uma recusa."""
     r = subprocess.run(args, capture_output=True, timeout=120, creationflags=dp.NO_WINDOW)
-    out = r.stdout.decode("utf-8", "replace") if r.stdout else ""
-    if "\ufffd" in out:  # console em cp850 (Windows PT)
-        out = r.stdout.decode("cp850", "replace")
-    return r.returncode, out
+
+    def dec(b: bytes | None) -> str:
+        if not b:
+            return ""
+        s = b.decode("utf-8", "replace")
+        if "\ufffd" in s:  # console em cp850 (Windows PT)
+            s = b.decode("cp850", "replace")
+        return s
+
+    err = dec(r.stderr).strip()
+    return r.returncode, dec(r.stdout) + (("\n" + err) if err else "")
 
 
 # --------------------------------------------------------------------------- chaves descobertas na hora
@@ -447,6 +456,50 @@ CDM = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
 FS = r"SYSTEM\CurrentControlSet\Control\FileSystem"
 PWR = r"SYSTEM\CurrentControlSet\Control\Power"
 
+# "Hibernação" em inglês, português, espanhol, italiano, alemão, francês, polonês, russo e chinês (powercfg /a
+# fala o idioma do Windows). Em outros idiomas a sonda não reconhece o estado e o ajuste continua disponível.
+_HIBER_PALAVRAS = ("hiberna", "ibernazion", "ruhezustand", "veille prolong", "hibernacji", "спящий режим", "休眠")
+# motivo "só está desligada" (o ajuste é justamente desligar; religar continua possível)
+_HIBER_DESLIGADA = ("has not been enabled", "não foi habilitada", "não está habilitada", "no se ha habilitado")
+_INDISPONIVEIS = re.compile(r"not\s+available|indispon|n[aã]o est[aã]o dispon|n[oó] est[aá]n dispon|nicht verf", re.I)
+_HIBER_SUPORTADA: bool | None = None
+
+
+def _sonda_hibernacao() -> bool:
+    """`powercfg /a` lista os estados de energia. Hibernação só é suportada se aparecer entre os disponíveis
+    (ou se estiver fora só porque alguém a desligou).
+
+    Na dúvida devolve True (sonda não rodou, ou idioma que não reconhecemos): o ajuste segue disponível e o
+    erro de desfazer, se houver, aparece com a mensagem do Windows."""
+    try:
+        rc, out = _cmd(["powercfg", "/a"])
+    except Exception:
+        return True
+    if rc != 0:
+        return True
+    m = _INDISPONIVEIS.search(out)
+    disponiveis, indisponiveis = (out[: m.start()], out[m.start() :]) if m else (out, "")
+    if any(p in disponiveis.lower() for p in _HIBER_PALAVRAS):
+        return True
+    texto = indisponiveis.lower()
+    if any(p in texto for p in _HIBER_DESLIGADA):
+        return True
+    # citada só como indisponível: o firmware/hipervisor não suporta (VM, alguns drivers). Não citada em
+    # lugar nenhum: idioma desconhecido, não escondemos o ajuste.
+    return not any(p in texto for p in _HIBER_PALAVRAS)
+
+
+def _hibernacao_suportada() -> bool:
+    """False quando este PC não tem hibernação de verdade (registro diz que sim, mas o firmware não suporta).
+    Com a hibernação já desligada não há o que sondar: o ajuste é aplicar/desfazer sem religar nada."""
+    global _HIBER_SUPORTADA
+    if REG.get("HKLM", PWR, "HibernateEnabled")[2] == 0:
+        return True
+    if _HIBER_SUPORTADA is None:
+        _HIBER_SUPORTADA = _sonda_hibernacao()
+    return _HIBER_SUPORTADA
+
+
 AJUSTES: list[dict] = [
     # ---- Energia e CPU
     {
@@ -721,6 +774,9 @@ AJUSTES: list[dict] = [
         "nome": "Desligar hibernação",
         "risco": "baixo",
         "tipo": "hiber",
+        "aplica_se": _hibernacao_suportada,
+        "requisito": "hibernação não suportada pelo firmware/hipervisor deste PC (o Windows até liga o registro, "
+        "mas powercfg não consegue religar: sem o que desfazer)",
         "desc": "Apaga o arquivo hiberfil.sys e libera vários GB no disco C:. Some a opção 'Hibernar' e a Inicialização rápida "
         "deixa de funcionar. Suspender continua normal.",
     },
@@ -1217,7 +1273,9 @@ def estado(a: dict) -> str:
         v = _bcd_get("disabledynamictick")
         return "ATIVO" if v and v.lower() in ("yes", "sim") else "PADRÃO"
     if t == "hiber":
-        return "ATIVO" if REG.get("HKLM", PWR, "HibernateEnabled")[2] == 0 else "PADRÃO"
+        if REG.get("HKLM", PWR, "HibernateEnabled")[2] == 0:
+            return "ATIVO"
+        return "PADRÃO" if _hibernacao_suportada() else "N/A"
     if a.get("aplica_se") and not a["aplica_se"]():
         return "N/A"
     if t == "todos_planos":
