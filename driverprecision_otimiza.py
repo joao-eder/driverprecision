@@ -479,9 +479,9 @@ def _sonda_hibernacao() -> bool:
         rc, out = _cmd(["powercfg", "/a"])
     except Exception:
         return True
-    if rc != 0:
-        return True
     m = _INDISPONIVEIS.search(out)
+    if rc != 0 and not m:
+        return True  # sem a lista (falhou mesmo): não decidimos nada com isso
     disponiveis, indisponiveis = (out[: m.start()], out[m.start() :]) if m else (out, "")
     if any(p in disponiveis.lower() for p in _HIBER_PALAVRAS):
         return True

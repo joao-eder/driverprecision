@@ -42,6 +42,11 @@ HIBER_SEM_VM_PT = (
     "        O hipervisor não dá suporte a este estado de espera.\n    Espera híbrida\n"
     "        O hipervisor não dá suporte à hibernação.\n"
 )
+HIBER_TUDO_FORA_EN = (  # runner windows-2022: rc=1 e nenhum estado disponível
+    "The following sleep states are not available on this system:\n    Standby (S1)\n"
+    "        The system firmware does not support this standby state.\n    Hibernate\n"
+    "        The system firmware does not support hibernation.\n"
+)
 HIBER_SEM_VM_NL = (  # idioma que a sonda não conhece: não pode esconder o ajuste
     "De volgende slaapstanden zijn beschikbaar op dit systeem:\n    Standby (S3)\n\n"
     "De volgende slaapstanden zijn niet beschikbaar op dit systeem:\n    Sluimerstand\n"
@@ -160,17 +165,17 @@ class Otimizacao(unittest.TestCase):
         self.assertIn("powercfg recusou desligar", str(cm.exception))
         self.assertIn("run this command as administrator", str(cm.exception))
 
-    def _com_sonda(self, texto: str):
-        cmd_orig, ot._cmd = ot._cmd, (lambda args: (0, texto) if args[1] == "/a" else (0, ""))
+    def _com_sonda(self, texto: str, rc: int = 0):
+        cmd_orig, ot._cmd = ot._cmd, (lambda args: (rc, texto) if args[1] == "/a" else (0, ""))
         self.addCleanup(setattr, ot, "_cmd", cmd_orig)
 
     def test_hibernacao_sem_suporte_do_firmware_nao_se_aplica(self):
         # VM (runner do GitHub, por exemplo): o registro diz que a hibernação está ligada, mas o Windows não
         # consegue religá-la. Antes o ajuste aplicava e o Desfazer falhava.
-        for texto in (HIBER_SEM_VM_EN, HIBER_SEM_VM_PT):
-            with self.subTest(texto=texto[:40]):
+        for texto, rc in ((HIBER_SEM_VM_EN, 0), (HIBER_SEM_VM_PT, 0), (HIBER_TUDO_FORA_EN, 1)):
+            with self.subTest(texto=texto[:40], rc=rc):
                 ot._HIBER_SUPORTADA = None
-                self._com_sonda(texto)
+                self._com_sonda(texto, rc)
                 ot.REG.set("HKLM", ot.PWR, "HibernateEnabled", "DWORD", 1)
                 a = ot.POR_ID["hibernacao"]
                 self.assertEqual(ot.estado(a), "N/A")
