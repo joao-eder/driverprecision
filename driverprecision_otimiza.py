@@ -10,6 +10,7 @@ Regras:
 Para adicionar um ajuste: acrescente um dict em AJUSTES. Ajustes só de registro usam a lista "reg";
 os que precisam de comando (powercfg, bcdedit, PowerShell) ou de chaves descobertas na hora usam "tipo".
 Campos opcionais: "perfis" (telas onde aparece; padrão só jogos), "aplica_se" (função: o PC tem o programa?),
+"verifica" (função chamada ao aplicar, antes de qualquer alteração: devolve o motivo para não aplicar, ou ''),
 "recomendado" (False = fora do botão Recomendados), "depois" (comandos após aplicar/desfazer, ex.: iniciar serviço).
 
 PC de empresa (domínio, Entra ID/Azure AD ou Intune): o que a TI costuma controlar (políticas, serviços,
@@ -463,6 +464,9 @@ _HIBER_PALAVRAS = ("hiberna", "ibernazion", "ruhezustand", "veille prolong", "hi
 _HIBER_DESLIGADA = ("has not been enabled", "não foi habilitada", "não está habilitada", "no se ha habilitado")
 _INDISPONIVEIS = re.compile(r"not\s+available|indispon|n[aã]o est[aã]o dispon|n[oó] est[aá]n dispon|nicht verf", re.I)
 _HIBER_SUPORTADA: bool | None = None
+# o Windows diz isto quando o hardware/hipervisor não deixa religar a hibernação
+_HIBER_NAO_SUPORTADA = ("not supported", "não é suportad", "não suportad", "sem suporte", "no se admite")
+_REQUISITO_HIBER = "este PC não consegue religar a hibernação (firmware/hipervisor): desligar aqui não teria Desfazer"
 
 
 def _sonda_hibernacao() -> bool:
@@ -490,7 +494,7 @@ def _sonda_hibernacao() -> bool:
 
 
 def _hibernacao_suportada() -> bool:
-    """False quando este PC não tem hibernação de verdade (registro diz que sim, mas o firmware não suporta).
+    """Para a tela (só leitura): False quando o powercfg já disse que este PC não tem hibernação.
     Com a hibernação já desligada não há o que sondar: o ajuste é aplicar/desfazer sem religar nada."""
     global _HIBER_SUPORTADA
     if REG.get("HKLM", PWR, "HibernateEnabled")[2] == 0:
@@ -498,6 +502,26 @@ def _hibernacao_suportada() -> bool:
     if _HIBER_SUPORTADA is None:
         _HIBER_SUPORTADA = _sonda_hibernacao()
     return _HIBER_SUPORTADA
+
+
+def _hibernacao_pode_religar() -> str:
+    """Chamado ao aplicar, antes de qualquer alteração. Com a hibernação ligada, tenta religá-la (no-op quando
+    já está ligada): é o único teste a que o Windows responde de verdade — numa VM sem suporte o `powercfg /a`
+    pode listar a hibernação como disponível e `on` falhar mesmo assim. Devolve '' = pode aplicar."""
+    global _HIBER_SUPORTADA
+    if REG.get("HKLM", PWR, "HibernateEnabled")[2] == 0:
+        return ""
+    try:
+        rc, out = _cmd(["powercfg", "/hibernate", "on"])
+    except Exception:
+        return ""
+    if rc == 0:
+        _HIBER_SUPORTADA = True
+        return ""
+    if any(p in out.lower() for p in _HIBER_NAO_SUPORTADA):
+        _HIBER_SUPORTADA = False
+        return f"{_REQUISITO_HIBER}. Windows: {out.strip()[:200]}"
+    return ""  # outra falha (ex.: sem elevação): o passo seguinte mostra o erro do Windows
 
 
 AJUSTES: list[dict] = [
@@ -775,8 +799,8 @@ AJUSTES: list[dict] = [
         "risco": "baixo",
         "tipo": "hiber",
         "aplica_se": _hibernacao_suportada,
-        "requisito": "hibernação não suportada pelo firmware/hipervisor deste PC (o Windows até liga o registro, "
-        "mas powercfg não consegue religar: sem o que desfazer)",
+        "verifica": _hibernacao_pode_religar,
+        "requisito": _REQUISITO_HIBER,
         "desc": "Apaga o arquivo hiberfil.sys e libera vários GB no disco C:. Some a opção 'Hibernar' e a Inicialização rápida "
         "deixa de funcionar. Suspender continua normal.",
     },
@@ -1345,7 +1369,7 @@ def _original(a: dict, orig: dict | None) -> dict:
 
 def _aplicar(aid: str) -> str:
     a = POR_ID[aid]
-    motivo = bloqueado(a)
+    motivo = bloqueado(a) or (a["verifica"]() if a.get("verifica") else "")  # verifica: antes de qualquer alteração
     if motivo:
         raise RuntimeError(motivo)
     b = _ler_backup()

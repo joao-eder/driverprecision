@@ -98,6 +98,11 @@ def t_otimiza() -> None:
     (ok if ot.plano_ativo() == p0 else falha)("desfazer voltou ao plano anterior")
     for linha in ot.listar():
         print(f"    estado inicial  {linha['id']:<14} {linha['estado']}")
+    rc, saida = ot._cmd(["powercfg", "/a"])  # diagnóstico: o que o Windows diz sobre a hibernação deste runner
+    print(f"    powercfg /a (rc={rc}, sonda da tela={ot._sonda_hibernacao()}):")
+    for linha in saida.splitlines():
+        if linha.strip():
+            print("      " + linha.strip())
     # ambientes onde o ajuste legitimamente não se aplica (VM sem GPU PCI, sem Wi-Fi...)
     # memcomp: no Windows SERVER a compressão de memória às vezes não liga na hora (o app é para Windows 10/11)
     pode_nao_aplicar = {

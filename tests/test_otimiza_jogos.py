@@ -113,18 +113,52 @@ class Otimizacao(unittest.TestCase):
         ot._cmd = lambda args: (chamadas.append(args[1:]) or (0, HIBER_OK_EN if args[1] == "/a" else ""))
         try:
             ot.REG.set("HKLM", ot.PWR, "HibernateEnabled", "DWORD", 1)
-            ot.aplicar("hibernacao")
+            ot.aplicar("hibernacao")  # liga já ligada (verificação, no-op) e desliga
             ot.REG.set("HKLM", ot.PWR, "HibernateEnabled", "DWORD", 0)  # o que o powercfg faria
             self.assertEqual(ot.estado(ot.POR_ID["hibernacao"]), "ATIVO")
             ot.desfazer("hibernacao")
-            self.assertEqual([c for c in chamadas if c[0] != "/a"], [["/hibernate", "off"], ["/hibernate", "on"]])
+            self.assertEqual(
+                [c for c in chamadas if c[0] != "/a"],
+                [["/hibernate", "on"], ["/hibernate", "off"], ["/hibernate", "on"]],
+            )
 
-            chamadas.clear()  # já estava desligada: desfazer não liga
+            chamadas.clear()  # já estava desligada: sem verificação, e desfazer não liga
             ot.aplicar("hibernacao")
             ot.desfazer("hibernacao")
             self.assertEqual([c for c in chamadas if c[0] != "/a"], [["/hibernate", "off"]])
         finally:
             ot._cmd = cmd_orig
+
+    def test_hibernacao_que_o_windows_nao_religa_nao_aplica(self):
+        # runner windows-2022: powercfg /a lista a hibernação como disponível, mas religar falha. A verificação é
+        # ao aplicar, antes de qualquer alteração — nada fica no backup e o ajuste passa a "não se aplica".
+        respostas = {
+            "/a": (0, HIBER_OK_EN),
+            "/hibernate": (1, "Hibernation failed with the following error: The request is not supported.\r\n"),
+        }
+        self._com_sonda(HIBER_OK_EN)
+        ot._cmd = lambda args: respostas[args[1]]
+        ot.REG.set("HKLM", ot.PWR, "HibernateEnabled", "DWORD", 1)
+        self.assertEqual(ot.estado(ot.POR_ID["hibernacao"]), "PADRÃO")  # a tela não sabia ainda
+        with self.assertRaises(RuntimeError) as cm:
+            ot.aplicar("hibernacao")
+        self.assertIn("não consegue religar a hibernação", str(cm.exception))
+        self.assertIn("request is not supported", str(cm.exception))
+        self.assertEqual(ot.aplicados(), [])
+        self.assertEqual(ot.estado(ot.POR_ID["hibernacao"]), "N/A")
+        self.assertIn("religar", ot.bloqueado(ot.POR_ID["hibernacao"]))
+        self.assertFalse(ot.BACKUP.exists())
+
+    def test_hibernacao_verificacao_com_outro_erro_segue_para_o_powercfg(self):
+        # ex.: sem elevação: não é a verificação que decide; quem aplica mostra o erro do Windows
+        respostas = {"/a": (0, HIBER_OK_EN), "/hibernate": (1, "You must run this command as administrator.")}
+        self._com_sonda(HIBER_OK_EN)
+        ot._cmd = lambda args: respostas[args[1]]
+        ot.REG.set("HKLM", ot.PWR, "HibernateEnabled", "DWORD", 1)
+        with self.assertRaises(RuntimeError) as cm:
+            ot.aplicar("hibernacao")
+        self.assertIn("powercfg recusou desligar", str(cm.exception))
+        self.assertIn("run this command as administrator", str(cm.exception))
 
     def _com_sonda(self, texto: str):
         cmd_orig, ot._cmd = ot._cmd, (lambda args: (0, texto) if args[1] == "/a" else (0, ""))
