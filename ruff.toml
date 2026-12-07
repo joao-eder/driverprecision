@@ -1,0 +1,18 @@
+# Ruff: lint + formatador. "ruff check ." e "ruff format --check ." passam no CI.
+line-length = 120
+target-version = "py310"
+extend-exclude = ["DriverPrecision_saida", "build", "dist"]
+
+[lint]
+# E/F/W: pyflakes/pycodestyle; I: imports ordenados; B: bugbear; UP: sintaxe moderna; C4: comprehensions;
+# SIM: simplificações. ARG/PTH ficam de fora: argumentos de test doubles e caminhos do Windows são intencionais.
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM"]
+ignore = [
+    "E501",  # linhas longas são trabalho do formatador (strings e comentários não dá para quebrar)
+    "SIM112",  # SystemRoot é o nome real da variável no Windows
+]
+
+[lint.per-file-ignores]
+"tests/*" = [
+    "E402",  # os testes ajustam sys.path antes de importar os módulos do projeto
+]

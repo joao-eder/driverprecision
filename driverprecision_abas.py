@@ -1,6 +1,8 @@
 """Abas 'Jogos' e 'Otimização avançada' da interface gráfica."""
+
 from __future__ import annotations
 
+import functools
 import queue
 import subprocess
 import threading
@@ -13,6 +15,7 @@ import driverprecision_otimiza as ot
 import driverprecision_saude as sd
 import driverprecision_tema as tema
 from driverprecision_tema import AZUL, CINZA, LARANJA, VERDE, VERMELHO
+
 ON, OFF = "☑", "☐"
 
 
@@ -55,16 +58,19 @@ class Aba:
         self.det.configure(state="disabled")
 
     def trabalhar(self, fn, *a) -> None:
-        dp.set_logger(lambda m: self.q.put(("log", m)))
         self.barra.config(mode="indeterminate")
         self.barra.pack(fill="x", pady=4, after=self.msg)
         self.barra.start(12)
 
         def run():
-            try:
-                fn(*a)
-            except Exception as ex:
-                self.q.put(("erro", f"{type(ex).__name__}: {ex}"))
+            with dp.trabalho_gui():
+                # o log é por thread/operação: cada aba recebe só o que a própria operação imprimir
+                dp.set_logger(lambda m: self.q.put(("log", m)))
+                try:
+                    fn(*a)
+                except Exception as ex:
+                    self.q.put(("erro", dp.erro_texto(ex)))
+
         threading.Thread(target=run, daemon=True).start()
 
     def parar(self) -> None:
@@ -110,7 +116,10 @@ class Aba:
 
 def _oferecer_reinicio(texto: str) -> None:
     if messagebox.askyesno("Reiniciar", texto + "\n\nSalve seus arquivos. Reiniciar agora?"):
-        subprocess.run(["shutdown.exe", "/r", "/t", "10", "/c", "DriverPrecision: concluindo"], creationflags=dp.NO_WINDOW)
+        subprocess.run(
+            [str(dp._exe_sistema("shutdown.exe")), "/r", "/t", "10", "/c", "DriverPrecision: concluindo"],
+            creationflags=dp.NO_WINDOW,
+        )
 
 
 # =========================================================================== Jogos
@@ -120,21 +129,31 @@ ROTULO = {"OK": "✔ Instalado", "FALTA": "✖ Falta", "DESATUALIZADO": "⚠ Des
 
 class AbaJogos(Aba):
     def __init__(self, root, parent) -> None:
-        super().__init__(root, parent, "Pronto para jogar?",
-                         "Verifica os componentes que os jogos precisam para abrir — independe da placa de vídeo. "
-                         "Sem eles aparecem erros como 'MSVCP140.dll não encontrado', 'd3dx9_43.dll ausente' "
-                         "ou o jogo simplesmente fecha.")
+        super().__init__(
+            root,
+            parent,
+            "Pronto para jogar?",
+            "Verifica os componentes que os jogos precisam para abrir — independe da placa de vídeo. "
+            "Sem eles aparecem erros como 'MSVCP140.dll não encontrado', 'd3dx9_43.dll ausente' "
+            "ou o jogo simplesmente fecha.",
+        )
         self.itens: dict[str, dict] = {}
         self.marcados: set[str] = set()
-        fr, self.tree = tema.lista(self.corpo, columns=("sel", "nome", "sit", "det"), show="headings", selectmode="browse")
+        fr, self.tree = tema.lista(
+            self.corpo, columns=("sel", "nome", "sit", "det"), show="headings", selectmode="browse"
+        )
         tema.barra_selecao(self.corpo, self.marcar_todos, self.desmarcar_todos).pack(fill="x", pady=(4, 6))
         fr.pack(fill="both", expand=True)
-        for c, t, w, st in (("sel", "", 36, False), ("nome", "Componente", 230, True), ("sit", "Situação", 130, False),
-                            ("det", "Detalhe", 190, True)):
+        for c, t, w, st in (
+            ("sel", "", 36, False),
+            ("nome", "Componente", 230, True),
+            ("sit", "Situação", 130, False),
+            ("det", "Detalhe", 190, True),
+        ):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, stretch=st, anchor="center" if c == "sel" else "w")
-        for st, cor in (("OK", tema.TEXTO), ("FALTA", VERMELHO), ("DESATUALIZADO", LARANJA), ("INFO", CINZA)):
-            self.tree.tag_configure(st, foreground=cor)
+        for estado, cor in (("OK", tema.TEXTO), ("FALTA", VERMELHO), ("DESATUALIZADO", LARANJA), ("INFO", CINZA)):
+            self.tree.tag_configure(estado, foreground=cor)
         self.tree.bind("<Button-1>", self._clique)
         self.tree.bind("<<TreeviewSelect>>", self._mostra_desc)
         self.desc = ttk.Label(self.corpo, text="", style="Sub.TLabel", wraplength=820, justify="left")
@@ -156,9 +175,14 @@ class AbaJogos(Aba):
         elif tipo == "fim":
             self.parar()
             ok, falha = len(dado["ok"]), len(dado["falha"])
-            self.msg.config(text=(f"✔ {ok} componente(s) instalado(s)." if not falha else
-                                  f"{ok} instalado(s), {falha} com falha (veja os detalhes)."),
-                            foreground=VERDE if not falha else LARANJA)
+            self.msg.config(
+                text=(
+                    f"✔ {ok} componente(s) instalado(s)."
+                    if not falha
+                    else f"{ok} instalado(s), {falha} com falha (veja os detalhes)."
+                ),
+                foreground=VERDE if not falha else LARANJA,
+            )
             if dado["reboot"]:
                 _oferecer_reinicio("Algum componente pede reinício para concluir.")
             self.verificar()
@@ -171,11 +195,22 @@ class AbaJogos(Aba):
         self.itens = {i["id"]: i for i in itens}
         self.marcados = set(jg.pendentes(itens))
         for i in itens:
-            sel = ON if i["id"] in self.marcados else (OFF if i["status"] in ("FALTA", "DESATUALIZADO") and i["instalavel"] else "")
+            sel = (
+                ON
+                if i["id"] in self.marcados
+                else (OFF if i["status"] in ("FALTA", "DESATUALIZADO") and i["instalavel"] else "")
+            )
             nome = i["nome"] + ("  (opcional)" if i["opcional"] else "")
-            self.tree.insert("", "end", iid=i["id"], values=(sel, nome, ROTULO.get(i["status"], i["status"]), i["detalhe"]),
-                             tags=(i["status"],))
-        falta = [i for i in itens if i["status"] in ("FALTA", "DESATUALIZADO") and not i["opcional"] and i["instalavel"]]
+            self.tree.insert(
+                "",
+                "end",
+                iid=i["id"],
+                values=(sel, nome, ROTULO.get(i["status"], i["status"]), i["detalhe"]),
+                tags=(i["status"],),
+            )
+        falta = [
+            i for i in itens if i["status"] in ("FALTA", "DESATUALIZADO") and not i["opcional"] and i["instalavel"]
+        ]
         if falta:
             self.msg.config(text=f"Faltam {len(falta)} componente(s) para os jogos funcionarem bem.", foreground=AZUL)
         else:
@@ -223,9 +258,12 @@ class AbaJogos(Aba):
 
     def instalar(self) -> None:
         ids = [i for i in self.tree.get_children() if i in self.marcados]
-        if not messagebox.askokcancel("Instalar componentes",
-                                      f"Vamos baixar e instalar {len(ids)} componente(s) direto da Microsoft "
-                                      "(OpenAL: Creative). Pode levar alguns minutos.", icon="info"):
+        if not messagebox.askokcancel(
+            "Instalar componentes",
+            f"Vamos baixar e instalar {len(ids)} componente(s) direto da Microsoft "
+            "(OpenAL: Creative). Pode levar alguns minutos.",
+            icon="info",
+        ):
             return
         self.btn.config(state="disabled")
         self.msg.config(text="Preparando...", foreground="")
@@ -233,9 +271,12 @@ class AbaJogos(Aba):
         def job():
             dp.log("Criando ponto de restauração...")
             ok, m = dp.ponto_restauracao()
-            dp.log("  " + ("criado" if ok else f"não foi possível ({m[:120]}); seguindo, componentes são de baixo risco"))
+            dp.log(
+                "  " + ("criado" if ok else f"não foi possível ({m[:120]}); seguindo, componentes são de baixo risco")
+            )
             r = jg.instalar(ids, lambda n, t, nome: self.q.put(("prog", (n, t, nome))))
             self.q.put(("fim", r))
+
         self.trabalhar(job)
 
 
@@ -246,13 +287,17 @@ ROT_EST = {"ATIVO": "● Ativo", "PADRÃO": "○ Padrão", "PARCIAL": "◐ Parci
 
 
 TEXTOS_PERFIL = {
-    "jogos": ("Otimização avançada",
-              "Ajustes profundos do Windows para jogos. Marque o que quer aplicar. Antes de mexer, o valor "
-              "original de cada configuração é guardado (e, com a Proteção do sistema ligada, é criado um ponto de restauração) — "
-              "tudo pode ser desfeito por aqui."),
-    "escritorio": ("Escritório",
-                   "Para trabalhar com muitas abas, planilhas (Excel, Google Planilhas, LibreOffice), pastas e impressoras "
-                   "da rede e VPN, com mais segurança. O valor original de cada configuração é guardado e tudo pode ser desfeito."),
+    "jogos": (
+        "Otimização avançada",
+        "Ajustes profundos do Windows para jogos. Marque o que quer aplicar. Antes de mexer, o valor "
+        "original de cada configuração é guardado (e, com a Proteção do sistema ligada, é criado um ponto de restauração) — "
+        "tudo pode ser desfeito por aqui.",
+    ),
+    "escritorio": (
+        "Escritório",
+        "Para trabalhar com muitas abas, planilhas (Excel, Google Planilhas, LibreOffice), pastas e impressoras "
+        "da rede e VPN, com mais segurança. O valor original de cada configuração é guardado e tudo pode ser desfeito.",
+    ),
 }
 
 
@@ -262,9 +307,12 @@ class AbaOtimizacao(Aba):
         super().__init__(root, parent, *TEXTOS_PERFIL[perfil])
         self.ajustes: dict[str, dict] = {}
         self.marcados: set[str] = set()
-        fr, self.tree = tema.lista(self.corpo, columns=("sel", "risco", "estado"), show="tree headings", selectmode="browse")
-        tema.barra_selecao(self.corpo, self.marcar_todos, self.desmarcar_todos,
-                           ("Marcar recomendados", self.recomendados)).pack(fill="x", pady=(4, 6))
+        fr, self.tree = tema.lista(
+            self.corpo, columns=("sel", "risco", "estado"), show="tree headings", selectmode="browse"
+        )
+        tema.barra_selecao(
+            self.corpo, self.marcar_todos, self.desmarcar_todos, ("Marcar recomendados", self.recomendados)
+        ).pack(fill="x", pady=(4, 6))
         fr.pack(fill="both", expand=True)
         self.tree.heading("#0", text="Ajuste")
         self.tree.column("#0", width=290, minwidth=200, stretch=True)
@@ -277,8 +325,13 @@ class AbaOtimizacao(Aba):
         self.tree.tag_configure("bloq", foreground=tema.APAGADO)
         self.tree.bind("<Button-1>", self._clique)
         self.tree.bind("<<TreeviewSelect>>", self._mostra_desc)
-        self.desc = ttk.Label(self.corpo, text="Clique num ajuste para ver o que ele faz.", style="Sub.TLabel",
-                              wraplength=820, justify="left")
+        self.desc = ttk.Label(
+            self.corpo,
+            text="Clique num ajuste para ver o que ele faz.",
+            style="Sub.TLabel",
+            wraplength=820,
+            justify="left",
+        )
         self.desc.pack(side="bottom", anchor="w", pady=(6, 0), before=fr)  # a explicação nunca some
         tema.quebra_automatica(parent, self.desc)
 
@@ -306,8 +359,13 @@ class AbaOtimizacao(Aba):
         elif tipo == "fim":
             self.parar()
             ok, falha, rb = dado
-            self.msg.config(text=f"✔ {ok} ajuste(s) concluído(s)." + (f" {len(falha)} com problema (veja os detalhes)." if falha else ""),
-                            foreground=VERDE if not falha else LARANJA)
+            if falha:
+                self.msg.config(
+                    text=f"⚠ {ok} ajuste(s) concluído(s), {len(falha)} com problema (veja os detalhes).",
+                    foreground=LARANJA,
+                )
+            else:
+                self.msg.config(text=f"✔ {ok} ajuste(s) concluído(s).", foreground=VERDE)
             if rb:
                 _oferecer_reinicio("Alguns ajustes só valem depois de reiniciar.")
             self.trabalhar(lambda: self.q.put(("lista", ot.listar(self.perfil))))
@@ -325,12 +383,20 @@ class AbaOtimizacao(Aba):
                 cats[a["cat"]] = self.tree.insert("", "end", text=a["cat"], open=True, tags=("cat",))
             nome = a["nome"] + ("  ⚠ reduz segurança" if a["seguranca"] else "")
             empresa = a.get("bloqueado", "").startswith("PC gerenciado")
-            est = ROT_EST.get(a["estado"], a["estado"]) + ("  ↻ reinicie" if a.get("reiniciar") else "") + \
-                ("  🔒 empresa" if empresa else "")
+            est = (
+                ROT_EST.get(a["estado"], a["estado"])
+                + ("  ↻ reinicie" if a.get("reiniciar") else "")
+                + ("  🔒 empresa" if empresa else "")
+            )
             pode = a["estado"] != "N/A" and not a.get("bloqueado")
-            self.tree.insert(cats[a["cat"]], "end", iid=a["id"], text=nome,
-                             values=(OFF if pode else "", a["risco"], est),
-                             tags=("bloq",) if empresa else (a["risco"],))
+            self.tree.insert(
+                cats[a["cat"]],
+                "end",
+                iid=a["id"],
+                text=nome,
+                values=(OFF if pode else "", a["risco"], est),
+                tags=("bloq",) if empresa else (a["risco"],),
+            )
         n_at = sum(1 for a in lista if a["estado"] == "ATIVO")
         n_rb = sum(1 for a in lista if a.get("reiniciar"))
         n_emp = sum(1 for a in lista if a.get("bloqueado", "").startswith("PC gerenciado"))
@@ -357,7 +423,11 @@ class AbaOtimizacao(Aba):
         s = self.tree.selection()
         if s and s[0] in self.ajustes:
             a = self.ajustes[s[0]]
-            extra = " Aguardando você reiniciar o PC." if a.get("reiniciar") else (" Precisa reiniciar para valer." if a["reboot"] else "")
+            extra = (
+                " Aguardando você reiniciar o PC."
+                if a.get("reiniciar")
+                else (" Precisa reiniciar para valer." if a["reboot"] else "")
+            )
             if a.get("bloqueado"):
                 extra += f" [{a['bloqueado'][0].upper() + a['bloqueado'][1:]}.]"
             self.desc.config(text=f"{a['nome']} — risco {a['risco']}. {a['desc']}{extra}")
@@ -376,7 +446,9 @@ class AbaOtimizacao(Aba):
 
     def recomendados(self) -> None:
         for iid, a in self.ajustes.items():
-            marcar = a["risco"] in ("baixo", "médio") and a["estado"] in ("PADRÃO", "PARCIAL") and a.get("recomendado", True)
+            marcar = (
+                a["risco"] in ("baixo", "médio") and a["estado"] in ("PADRÃO", "PARCIAL") and a.get("recomendado", True)
+            )
             if self.tree.set(iid, "sel") == "":
                 continue
             (self.marcados.add if marcar else self.marcados.discard)(iid)
@@ -386,27 +458,30 @@ class AbaOtimizacao(Aba):
         self._botoes(False)
 
         def job():
-            if criar_rp:
-                dp.log("Criando ponto de restauração...")
-                ok, m = dp.ponto_restauracao()
-                dp.log("  " + ("criado" if ok else f"não foi possível: {m[:160]}"))
-                if not ok and not self.perguntar(
+            with dp.trabalho_exclusivo():  # o lote inteiro é uma operação só: outra aba não interpola ajustes no meio
+                if criar_rp:
+                    dp.log("Criando ponto de restauração...")
+                    ok, m = dp.ponto_restauracao()
+                    dp.log("  " + ("criado" if ok else f"não foi possível: {m[:160]}"))
+                    if not ok and not self.perguntar(
                         "Ponto de restauração",
                         "Não foi possível criar um ponto de restauração (a Proteção do Sistema pode estar desligada).\n\n"
-                        "Os valores originais continuam salvos e o botão Desfazer funciona.\n\nContinuar?"):
-                    self.q.put(("lista", ot.listar(self.perfil)))
-                    return
-            falha, rb = [], False
-            for n, aid in enumerate(ids, 1):
-                a = ot.POR_ID[aid]
-                self.q.put(("prog", (n, len(ids), f"{verbo}: {a['nome']}")))
-                try:
-                    dp.log(f"{verbo}: {a['nome']} -> {fn(aid)}")
-                    rb = rb or a.get("reboot", False)
-                except Exception as ex:
-                    dp.log(f"{verbo}: {a['nome']} -> FALHOU: {ex}")
-                    falha.append(aid)
-            self.q.put(("fim", (len(ids) - len(falha), falha, rb)))
+                        "Os valores originais continuam salvos e o botão Desfazer funciona.\n\nContinuar?",
+                    ):
+                        self.q.put(("lista", ot.listar(self.perfil)))
+                        return
+                falha, rb = [], False
+                for n, aid in enumerate(ids, 1):
+                    a = ot.POR_ID[aid]
+                    self.q.put(("prog", (n, len(ids), f"{verbo}: {a['nome']}")))
+                    try:
+                        dp.log(f"{verbo}: {a['nome']} -> {fn(aid)}")
+                        rb = rb or a.get("reboot", False)
+                    except Exception as ex:
+                        dp.log(f"{verbo}: {a['nome']} -> FALHOU: {dp.erro_texto(ex)}")
+                        falha.append(aid)
+                self.q.put(("fim", (len(ids) - len(falha), falha, rb)))
+
         self.trabalhar(job)
 
     def aplicar(self) -> None:
@@ -417,8 +492,11 @@ class AbaOtimizacao(Aba):
         fortes = [ot.POR_ID[i] for i in ids if ot.POR_ID[i]["risco"] == "alto" or ot.POR_ID[i].get("seguranca")]
         texto = f"Aplicar {len(ids)} ajuste(s)?"
         if fortes:
-            texto += "\n\nAtenção, ajustes de risco ALTO:\n" + "\n".join(f"• {a['nome']}" for a in fortes) + \
-                     "\n\nLeia a descrição de cada um. Se algo der errado, use Desfazer (ou o ponto de restauração)."
+            texto += (
+                "\n\nAtenção, ajustes de risco ALTO:\n"
+                + "\n".join(f"• {a['nome']}" for a in fortes)
+                + "\n\nLeia a descrição de cada um. Se algo der errado, use Desfazer (ou o ponto de restauração)."
+            )
         if not messagebox.askyesno("Otimização avançada", texto, icon="warning" if fortes else "question"):
             return
         self._executa(ids, ot.aplicar, "Aplicando", True)
@@ -444,9 +522,13 @@ ROT_SAUDE = {"OK": "✔ OK", "ATENÇÃO": "⚠ Atenção", "PROBLEMA": "✖ Prob
 
 class AbaSaude(Aba):
     def __init__(self, root, parent) -> None:
-        super().__init__(root, parent, "Saúde do PC",
-                         "Segurança, integridade do Windows, memória e rede numa olhada só. A verificação só lê; "
-                         "nada é alterado até você clicar num reparo.")
+        super().__init__(
+            root,
+            parent,
+            "Saúde do PC",
+            "Segurança, integridade do Windows, memória e rede numa olhada só. A verificação só lê; "
+            "nada é alterado até você clicar num reparo.",
+        )
         self.itens: dict[str, dict] = {}
         fr, self.tree = tema.lista(self.corpo, columns=("sit", "det"), show="tree headings", selectmode="browse")
         fr.pack(fill="both", expand=True, pady=(4, 0))
@@ -463,17 +545,26 @@ class AbaSaude(Aba):
 
         rep = ttk.Frame(self.corpo)
         rep.pack(side="bottom", fill="x", pady=(8, 0), before=fr)
-        self.desc = ttk.Label(self.corpo, text="Clique num item para ver a dica. Passe o mouse num reparo para ver o que ele faz.",
-                              style="Sub.TLabel", wraplength=820, justify="left")
+        self.desc = ttk.Label(
+            self.corpo,
+            text="Clique num item para ver a dica. Passe o mouse num reparo para ver o que ele faz.",
+            style="Sub.TLabel",
+            wraplength=820,
+            justify="left",
+        )
         self.desc.pack(side="bottom", anchor="w", pady=(6, 0), before=rep)
         tema.quebra_automatica(parent, self.desc)
         ttk.Label(rep, text="Reparos", style="Sub.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 4))
         self.botoes_rep = []
         for n, r in enumerate(sd.REPAROS):
-            b = ttk.Button(rep, text=r["nome"], style="Rep.TButton", command=lambda rid=r["id"]: self.reparar(rid))
+            b = ttk.Button(rep, text=r["nome"], style="Rep.TButton", command=functools.partial(self.reparar, r["id"]))
             b.grid(row=1 + n // 4, column=n % 4, sticky="ew", padx=(0, 6), pady=(0, 6))
-            b.bind("<Enter>", lambda _e, r=r: self.desc.config(
-                text=f"{r['nome']} ({r['tempo']}). {r['desc']}" + (" Pede reinício." if r["reboot"] else "")))
+            b.bind(
+                "<Enter>",
+                lambda _e, r=r: self.desc.config(  # type: ignore[misc]
+                    text=f"{r['nome']} ({r['tempo']}). {r['desc']}" + (" Pede reinício." if r["reboot"] else "")
+                ),
+            )
             self.botoes_rep.append(b)
         for c in range(4):
             rep.columnconfigure(c, weight=1, uniform="reparos")
@@ -500,7 +591,9 @@ class AbaSaude(Aba):
         elif tipo == "rep":
             self.parar()
             r, (ok, rb, msg) = dado
-            self.msg.config(text=("✔ " if ok else "⚠ ") + f"{r['nome']}: {msg[:220]}", foreground=VERDE if ok else LARANJA)
+            self.msg.config(
+                text=("✔ " if ok else "⚠ ") + f"{r['nome']}: {msg[:220]}", foreground=VERDE if ok else LARANJA
+            )
             if rb and ok:
                 _oferecer_reinicio(f"{r['nome']} pede reinício para concluir.")
             self._estado_botoes(True)
@@ -514,7 +607,7 @@ class AbaSaude(Aba):
         grupos: dict[str, str] = {}
         # o que precisa de ação primeiro: grupos e itens em ordem de gravidade
         peso = {"PROBLEMA": 0, "ATENÇÃO": 1, "INFO": 2, "OK": 3}
-        pior = {}
+        pior: dict[str, int] = {}
         for i in itens:
             pior[i["grupo"]] = min(pior.get(i["grupo"], 9), peso.get(i["status"], 2))
         itens = sorted(itens, key=lambda i: (pior[i["grupo"]], peso.get(i["status"], 2)))
@@ -523,14 +616,22 @@ class AbaSaude(Aba):
                 grupos[i["grupo"]] = self.tree.insert("", "end", text=i["grupo"], open=True, tags=("cat",))
             iid = f"s{n}"
             self.itens[iid] = i
-            self.tree.insert(grupos[i["grupo"]], "end", iid=iid, text=i["nome"],
-                             values=(ROT_SAUDE.get(i["status"], i["status"]), i["detalhe"]), tags=(i["status"],))
+            self.tree.insert(
+                grupos[i["grupo"]],
+                "end",
+                iid=iid,
+                text=i["nome"],
+                values=(ROT_SAUDE.get(i["status"], i["status"]), i["detalhe"]),
+                tags=(i["status"],),
+            )
         prob = sum(1 for i in itens if i["status"] == "PROBLEMA")
         aten = sum(1 for i in itens if i["status"] == "ATENÇÃO")
         if prob or aten:
             partes = ([f"{prob} problema(s)"] if prob else []) + ([f"{aten} ponto(s) de atenção"] if aten else [])
-            self.msg.config(text=" e ".join(partes) + ". Clique em cada um para ver o que fazer.",
-                            foreground=VERMELHO if prob else LARANJA)
+            self.msg.config(
+                text=" e ".join(partes) + ". Clique em cada um para ver o que fazer.",
+                foreground=VERMELHO if prob else LARANJA,
+            )
         else:
             self.msg.config(text="✔ Tudo em ordem neste PC.", foreground=VERDE)
 
@@ -547,8 +648,12 @@ class AbaSaude(Aba):
 
     def reparar(self, rid: str) -> None:
         r = sd.REP_ID[rid]
-        if not messagebox.askyesno(r["nome"], f"{r['desc']}\n\nTempo: {r['tempo']}." +
-                                   ("\nPode pedir para reiniciar no final." if r["reboot"] else "") + "\n\nContinuar?"):
+        if not messagebox.askyesno(
+            r["nome"],
+            f"{r['desc']}\n\nTempo: {r['tempo']}."
+            + ("\nPode pedir para reiniciar no final." if r["reboot"] else "")
+            + "\n\nContinuar?",
+        ):
             return
         self._estado_botoes(False)
         self.msg.config(text=f"{r['nome']}... ({r['tempo']})", foreground="")
@@ -558,7 +663,8 @@ class AbaSaude(Aba):
             try:
                 res = sd.executar(rid)
             except Exception as ex:
-                res = (False, False, f"{type(ex).__name__}: {ex}")
+                res = (False, False, dp.erro_texto(ex))
             dp.log("  " + res[2])
             self.q.put(("rep", (r, res)))
+
         self.trabalhar(job)

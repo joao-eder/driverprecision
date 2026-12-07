@@ -1,10 +1,14 @@
 """Otimização (aplicar/desfazer com registro falso) e regras dos componentes de jogos. Não toca no sistema."""
+
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import winreg_falso  # noqa: E402,F401  - fora do Windows, dá um winreg de mentira aos módulos
+
 import driverprecision_jogos as jg  # noqa: E402
 import driverprecision_otimiza as ot  # noqa: E402
 
@@ -93,11 +97,14 @@ class Otimizacao(unittest.TestCase):
             if args[1] == "/getactivescheme":
                 return 0, f"GUID do Esquema de Energia: {plano}  (Equilibrado)"
             if args[1] == "/qh":
-                return 0, (f"Índice de Configuração de Energia de AC Atual: 0x{val['ac']:08x}\r\n"
-                           f"Índice de Configuração de Energia de DC Atual: 0x{val['dc']:08x}\r\n")
+                return 0, (
+                    f"Índice de Configuração de Energia de AC Atual: 0x{val['ac']:08x}\r\n"
+                    f"Índice de Configuração de Energia de DC Atual: 0x{val['dc']:08x}\r\n"
+                )
             if args[1] in ("/setacvalueindex", "/setdcvalueindex"):
                 val["ac" if "ac" in args[1] else "dc"] = int(args[-1])
             return 0, ""
+
         cmd_orig, ot._cmd = ot._cmd, cmd
         try:
             self.assertEqual(ot.estado(ot.POR_ID["core_parking"]), "PADRÃO")
@@ -124,12 +131,13 @@ class Otimizacao(unittest.TestCase):
     def test_aviso_de_reinicio_some_depois_de_reiniciar(self):
         orig = ot.ligado_desde
         try:
-            ot.ligado_desde = lambda: 0.0                    # PC ligado "desde sempre"
-            ot.aplicar("throttling")                         # pede reinício
-            ot.aplicar("prio_sep")                           # não pede
+            ot.ligado_desde = lambda: 0.0  # PC ligado "desde sempre"
+            ot.aplicar("throttling")  # pede reinício
+            ot.aplicar("prio_sep")  # não pede
             self.assertEqual(ot.aguardando_reinicio(), {"throttling"})
             import time
-            ot.ligado_desde = lambda: time.time() + 60       # reiniciou depois de aplicar
+
+            ot.ligado_desde = lambda: time.time() + 60  # reiniciou depois de aplicar
             self.assertEqual(ot.aguardando_reinicio(), set())
         finally:
             ot.ligado_desde = orig
@@ -156,11 +164,13 @@ class Otimizacao(unittest.TestCase):
 
 class Jogos(unittest.TestCase):
     def test_pendentes_ignora_opcional_e_info(self):
-        itens = [{"id": "a", "status": "FALTA", "instalavel": True, "opcional": False},
-                 {"id": "b", "status": "DESATUALIZADO", "instalavel": True, "opcional": False},
-                 {"id": "c", "status": "FALTA", "instalavel": True, "opcional": True},
-                 {"id": "d", "status": "INFO", "instalavel": False, "opcional": False},
-                 {"id": "e", "status": "OK", "instalavel": True, "opcional": False}]
+        itens = [
+            {"id": "a", "status": "FALTA", "instalavel": True, "opcional": False},
+            {"id": "b", "status": "DESATUALIZADO", "instalavel": True, "opcional": False},
+            {"id": "c", "status": "FALTA", "instalavel": True, "opcional": True},
+            {"id": "d", "status": "INFO", "instalavel": False, "opcional": False},
+            {"id": "e", "status": "OK", "instalavel": True, "opcional": False},
+        ]
         self.assertEqual(jg.pendentes(itens), ["a", "b"])
 
     def test_componentes_tem_fonte_oficial(self):

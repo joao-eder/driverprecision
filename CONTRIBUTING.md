@@ -9,14 +9,19 @@ Contribuições são bem-vindas: fabricantes novos, correções de casamento, tr
 3. **Somente stdlib do Python** + ferramentas nativas do Windows (PowerShell, `expand.exe`, `pnputil`). Isso mantém o `.exe` pequeno e auditável.
 4. **`scan` é somente leitura.** Nada que altere o sistema pode rodar fora de `instalar`.
 5. **Todo download é validado** (hash publicado pela fonte e/ou Authenticode válido) antes de ser executado.
+6. **Nenhum comando por shell.** `subprocess` só com lista de argumentos e `shell=False`; executável vem de dentro do pacote baixado (com assinatura conferida) ou de `_exe_sistema()`. Nada de `os.system`, string em `subprocess.run` ou endereço HTTP.
+7. **Original em disco antes de mudar.** Todo ajuste de otimização grava o valor original antes da primeira alteração (backup transacional em `driverprecision_otimiza.py`); instalação, otimização e reparo passam pela trava `dp.trabalho_exclusivo()`; arquivo de estado é gravado por `dp._gravar_atomico()`/`_texto_atomico()`.
+8. **Contrato novo vira teste em `tests/test_integridade.py`.** Os testes de lá são a especificação da reescrita em Rust.
 
 ## Ambiente
 
 ```
 git clone https://github.com/joao-eder/driverprecision
 cd driverprecision
-python -m unittest discover -s tests -v
-python driverprecision.py scan --nao-abrir
+python -m unittest discover -s tests -v          # roda no Windows e no Linux
+python driverprecision.py scan --nao-abrir       # só no Windows
+python -m pip install -r requirements-dev.txt    # ruff, mypy, bandit, coverage, pip-audit (versões do CI)
+ruff format . && ruff check . && mypy && bandit -c pyproject.toml -q -r .
 ```
 
 ## Adicionando um fabricante
@@ -50,12 +55,13 @@ Acrescente um dict em `COMPONENTES` (`driverprecision_jogos.py`) com `check` (fu
 
 ## Pull requests
 
-- Um assunto por PR, com testes passando (`python -m unittest discover -s tests`).
+- Um assunto por PR, com testes passando (`python -m unittest discover -s tests`). O CI também exige formato, lint, tipos, Bandit e cobertura (`pyproject.toml`, `ruff.toml`).
 - Descreva em que máquina testou (fabricante, modelo, Windows). **Não anexe** o `ultimo_scan.json` nem o relatório completo: eles contêm o número de série do PC.
 - Atualize o `CHANGELOG.md` na seção `[Não lançado]`.
 
 ## Lançando uma versão (mantenedores)
 
 1. Atualize `VERSION` em `driverprecision.py` e o `CHANGELOG.md`.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`
-3. O workflow `release.yml` testa, gera o `.exe`, o `.zip` e o `SHA256SUMS.txt` e publica a release.
+2. Faça o push no `main`. O workflow `release.yml` espera o **CI** e a **Integração (Windows real)** terminarem com sucesso nesse commit; só então testa de novo, gera o `.exe`, o `.zip` do código-fonte e o `SHA256SUMS.txt`, cria a tag `vX.Y.Z` e publica a release. Se a integração falhar, nada é publicado.
+3. Enviar uma tag `vX.Y.Z` na mão também funciona, com a mesma conferência (a tag tem que apontar para um commit aprovado).
+4. Para atualizar o PyInstaller, troque a versão em `requirements-build.txt` e os hashes (PyPI, aba "Download files"; `pip-audit` roda no CI). Para atualizar uma action, troque o hash do commit no workflow e o comentário ao lado.

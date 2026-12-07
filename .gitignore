@@ -1,3 +1,19 @@
+# Saídas do PyInstaller e do build
 DriverPrecision_saida/
+build/
+dist/
+*.spec
+
+# Ferramentas de qualidade
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+bandit.json
+
+# Python
 __pycache__/
 *.pyc
+.venv/
