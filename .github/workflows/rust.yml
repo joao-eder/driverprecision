@@ -41,3 +41,8 @@ jobs:
           ./target/release/driverprecision --version
           ./target/release/driverprecision saude
           ./target/release/driverprecision saude --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r["resultados"]) == 15, r'
+      - name: Pacote .deb (monta e confere o conteúdo)
+        run: |
+          ./pacote.sh
+          dpkg-deb -I target/debian/*.deb
+          dpkg-deb -c target/debian/*.deb | grep -e usr/bin/driverprecision -e applications/driverprecision.desktop -e icons/hicolor
