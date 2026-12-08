@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Corrigido
+- **Linux**: itens do menu lateral (Drivers e firmware, Jogos, Otimização) não eram clicáveis — o widget foi criado com `Sense::hover()` da época em que eram itens decorativos ("Em breve"), e widget sem `Sense::click()` nunca recebe clique. Corrigido para `Sense::click()` (v0.2.1).
+
 ### Adicionado
 - **Versão para Linux em Rust** (pasta `linux/`), reescrita completa com a mesma cara do app do Windows (tema escuro, menu lateral com a logo, tabela com cabeçalho e categorias expansíveis, msg colorida, botões na base), agora com **as quatro páginas do Windows**:
   - **Saúde do PC** — **15 verificações**: kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, firmware pelo LVFS (`fwupdmgr`), driver proprietário recomendado (`ubuntu-drivers`), componentes de jogos e cache de pacotes.

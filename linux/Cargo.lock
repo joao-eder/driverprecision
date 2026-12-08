@@ -761,14 +761,14 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "dp-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "dp-platform"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dp-core",
  "libc",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "dp-priv"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -792,7 +792,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "driverprecision"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dp-core",
  "dp-platform",

@@ -534,7 +534,7 @@ fn botao_azul(ui: &mut Ui, texto: &str, ativo: bool) -> bool {
 fn item_menu(ui: &mut Ui, item: &ItemMenu, atual: Pagina) -> bool {
     let ativo = item.pagina == atual;
     let borda_esq = ui.min_rect().left();
-    let (rect, resp) = ui.allocate_exact_size([ui.available_width(), 48.0].into(), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size([ui.available_width(), 48.0].into(), Sense::click());
     let clicado = resp.clicked();
     let hover = resp.hovered() && !ativo;
     if ativo {
