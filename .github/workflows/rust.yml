@@ -23,16 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustc --version && cargo --version
+      # a janela (egui/eframe) linka com X11/Wayland: mesmas libs que o README pede
+      - name: Libs de desenvolvimento da janela
+        run: sudo apt-get update -q && sudo apt-get install -y -q pkg-config libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libfontconfig1-dev
       - name: Formatação
         run: cargo fmt --check
       - name: Clippy (avisos são erros)
         run: cargo clippy --all-targets -- -D warnings
       - name: Testes
         run: cargo test
-      - name: Build de release
+      - name: Build de release (com a janela)
         run: cargo build --release
+      - name: Build só da linha de comando (sem X11/Wayland), em outro diretório
+        run: CARGO_TARGET_DIR=target/cli cargo build --release --no-default-features -p driverprecision
       - name: Saúde do próprio runner, somente leitura (sem root)
         run: |
           ./target/release/driverprecision --version
           ./target/release/driverprecision saude
-          ./target/release/driverprecision saude --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r["resultados"]) == 12, r'
+          ./target/release/driverprecision saude --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r["resultados"]) == 15, r'
