@@ -13,6 +13,7 @@ on:
         "assets/**",
         "requirements-build.txt",
         ".github/workflows/integracao.yml",
+        ".github/workflows/release.yml",
       ]
   workflow_dispatch:
 
