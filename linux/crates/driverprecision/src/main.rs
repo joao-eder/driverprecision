@@ -1,29 +1,53 @@
-//! DriverPrecision para Linux — linha de comando.
+//! DriverPrecision para Linux.
 //!
-//! Por enquanto só a Saúde, somente leitura. A interface gráfica (egui) entra no próximo passo e
-//! usa o mesmo `SaudeLinux`; este CLI é o que o CI roda.
+//! Sem argumentos abre a janela (se compilada com `gui`); `saude` imprime a Saúde na linha de
+//! comando e é o que o CI roda. Mesmo `SaudeLinux` nos dois casos.
 
 use std::process::ExitCode;
 
 use dp_core::Nivel;
-use dp_platform::linux::{SaudeLinux, VERIFICACOES};
+use dp_platform::linux::SaudeLinux;
 use dp_platform::FonteReal;
+
+#[cfg(feature = "gui")]
+mod gui;
 
 const VERSAO: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None | Some("saude") => saude(&args[1..]),
+        None => janela(),
+        Some("gui") => janela(),
+        Some("saude") => saude(&args[1..]),
         Some("--version") | Some("-V") => {
             println!("DriverPrecision {VERSAO}");
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("DriverPrecision {VERSAO} (Linux)\n\nUso: driverprecision [saude] [--json]\n      driverprecision --version");
+            eprintln!(
+                "DriverPrecision {VERSAO} (Linux)\n\nUso: driverprecision            abre a janela\n      driverprecision saude [--json]\n      driverprecision --version"
+            );
             ExitCode::from(2)
         }
     }
+}
+
+#[cfg(feature = "gui")]
+fn janela() -> ExitCode {
+    match gui::abrir() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Não consegui abrir a janela ({e}). Sem display? Use `driverprecision saude` para a linha de comando.");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn janela() -> ExitCode {
+    eprintln!("Compilado sem a janela. Use `driverprecision saude`.");
+    ExitCode::from(2)
 }
 
 fn saude(args: &[String]) -> ExitCode {
@@ -52,9 +76,4 @@ fn saude(args: &[String]) -> ExitCode {
         relatorio.contar(Nivel::Inaplicavel)
     );
     ExitCode::SUCCESS
-}
-
-/// Lista das verificações (para a UI e para o teste do CLI).
-pub fn verificacoes() -> &'static [dp_platform::linux::Verificacao] {
-    VERIFICACOES
 }

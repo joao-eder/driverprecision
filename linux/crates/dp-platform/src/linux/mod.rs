@@ -75,6 +75,21 @@ pub const VERIFICACOES: &[Verificacao] = &[
         categoria: "Hardware",
     },
     Verificacao {
+        id: "firmware",
+        nome: "Firmware (UEFI, SSD, dock)",
+        categoria: "Drivers e firmware",
+    },
+    Verificacao {
+        id: "drivers",
+        nome: "Drivers proprietários",
+        categoria: "Drivers e firmware",
+    },
+    Verificacao {
+        id: "jogos",
+        nome: "Componentes de jogos",
+        categoria: "Jogos",
+    },
+    Verificacao {
         id: "cache",
         nome: "Cache de pacotes",
         categoria: "Limpeza",
@@ -105,6 +120,9 @@ impl<F: Fonte> SaudeLinux<F> {
             "smart" => checks::smart(&self.fonte),
             "memoria" => checks::memoria(&self.fonte),
             "bateria" => checks::bateria(&self.fonte),
+            "firmware" => checks::firmware(&self.fonte),
+            "drivers" => checks::drivers(&self.fonte),
+            "jogos" => checks::jogos(&self.fonte),
             "cache" => checks::cache(&self.fonte),
             outro => Resultado::novo(
                 outro,

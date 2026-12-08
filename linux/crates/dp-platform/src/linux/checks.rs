@@ -1,10 +1,10 @@
 //! As verificações, uma função por verificação. Cada parser é puro (texto entra, struct sai) e tem
 //! teste com a saída real da ferramenta; a função da verificação só junta parser + regra do core.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use crate::Fonte;
+use crate::{Fonte, Saida};
 use dp_core::{
     gb, nivel_ciclos_bateria, nivel_espaco_disco, nivel_memoria, nivel_saude_bateria, Nivel,
     Resultado,
@@ -825,12 +825,387 @@ pub fn cache(f: &dyn Fonte) -> Resultado {
     Resultado::novo(ID, NOME, CAT, nivel, partes.join("; "), dica)
 }
 
+// --------------------------------------------------------------------------- firmware (fwupd / LVFS)
+
+#[derive(serde::Deserialize)]
+struct FwupdAtualizacoes {
+    #[serde(default, rename = "Devices")]
+    dispositivos: Vec<FwupdDispositivo>,
+}
+
+#[derive(serde::Deserialize)]
+struct FwupdDispositivo {
+    #[serde(default, rename = "Name")]
+    nome: Option<String>,
+    #[serde(default, rename = "Updates")]
+    atualizacoes: Vec<serde_json::Value>,
+}
+
+/// De `fwupdmgr get-updates --json`: (dispositivo, nº de atualizações), só os que têm atualização.
+pub fn atualizacoes_firmware(json: &str) -> Option<Vec<(String, usize)>> {
+    let doc: FwupdAtualizacoes = serde_json::from_str(json).ok()?;
+    Some(
+        doc.dispositivos
+            .into_iter()
+            .filter(|d| !d.atualizacoes.is_empty())
+            .map(|d| {
+                (
+                    d.nome.unwrap_or_else(|| "dispositivo".to_string()),
+                    d.atualizacoes.len(),
+                )
+            })
+            .collect(),
+    )
+}
+
+pub fn firmware(f: &dyn Fonte) -> Resultado {
+    const ID: &str = "firmware";
+    const NOME: &str = "Firmware (UEFI, SSD, dock)";
+    const CAT: &str = "Drivers e firmware";
+    let s = match f.comando(
+        "fwupdmgr",
+        &["get-updates", "--json", "--no-metadata-check"],
+    ) {
+        Ok(s) => s,
+        Err(_) => return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Inaplicavel,
+            "fwupd não instalado",
+            "Instale para receber atualizações de firmware pelo LVFS: `sudo apt install fwupd`.",
+        ),
+    };
+    // fwupd sai com 2 quando não há nada a atualizar; aceitamos 0 e 2 se a saída é JSON válido
+    let atualizacoes = if s.expirou || !(s.codigo == 0 || s.codigo == 2) {
+        None
+    } else {
+        atualizacoes_firmware(&s.saida)
+    };
+    let Some(atualizacoes) = atualizacoes else {
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Inaplicavel,
+            "o fwupd não respondeu (serviço parado ou sem permissão)",
+            "Tente `fwupdmgr get-updates` no terminal para ver o motivo.",
+        );
+    };
+    if atualizacoes.is_empty() {
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Ok,
+            "nenhuma atualização de firmware disponível",
+            "",
+        );
+    }
+    let total: usize = atualizacoes.iter().map(|(_, n)| n).sum();
+    let lista: Vec<String> = atualizacoes
+        .iter()
+        .map(|(d, n)| format!("{d} ({n})"))
+        .collect();
+    Resultado::novo(
+        ID,
+        NOME,
+        CAT,
+        Nivel::Aviso,
+        format!("{total} atualização(ões) de firmware: {}", lista.join(", ")),
+        "Atualize com `sudo fwupdmgr update` (algumas só terminam depois de reiniciar; notebook na tomada).",
+    )
+}
+
+// --------------------------------------------------------------------------- drivers proprietários (ubuntu-drivers)
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DispositivoDriver {
+    pub modelo: Option<String>,
+    /// Driver recomendado pelo Ubuntu que não vem no kernel (ex.: nvidia-driver-535).
+    pub recomendado: Option<String>,
+}
+
+/// Blocos de `ubuntu-drivers devices` ("== /sys/... ==", depois "model    : ...", "driver   : pkg - distro non-free recommended").
+pub fn dispositivos_drivers(saida: &str) -> Vec<DispositivoDriver> {
+    let mut lista: Vec<DispositivoDriver> = Vec::new();
+    for linha in saida.lines() {
+        let linha = linha.trim_end();
+        if linha.starts_with("== ") {
+            lista.push(DispositivoDriver::default());
+            continue;
+        }
+        let Some(d) = lista.last_mut() else { continue };
+        let Some((chave, valor)) = linha.split_once(": ") else {
+            continue;
+        };
+        match chave.trim() {
+            "model" => d.modelo = Some(valor.trim().to_string()),
+            "driver" => {
+                let (pacote, flags) = valor.split_once(" - ").unwrap_or((valor, ""));
+                if flags.split_whitespace().any(|f| f == "recommended")
+                    && !flags.split_whitespace().any(|f| f == "builtin")
+                {
+                    d.recomendado = Some(pacote.trim().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    lista.retain(|d| d.recomendado.is_some());
+    lista
+}
+
+/// Pacote instalado? (`dpkg-query -W -f=${db:Status-Status} pacote` imprime "installed" ou "not-installed"/"config-files")
+pub fn pacote_instalado(s: &Saida) -> bool {
+    !s.expirou && s.saida.trim() == "installed"
+}
+
+pub fn drivers(f: &dyn Fonte) -> Resultado {
+    const ID: &str = "drivers";
+    const NOME: &str = "Drivers proprietários";
+    const CAT: &str = "Drivers e firmware";
+    let s = match f.comando("ubuntu-drivers", &["devices"]) {
+        Ok(s) => s,
+        Err(_) => {
+            return Resultado::novo(
+                ID,
+                NOME,
+                CAT,
+                Nivel::Inaplicavel,
+                "ubuntu-drivers só existe no Ubuntu",
+                "Em outra distribuição, veja o driver em uso com `lspci -k` (coluna \"Kernel driver in use\").",
+            )
+        }
+    };
+    if s.expirou || s.codigo != 0 {
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Inaplicavel,
+            "ubuntu-drivers não respondeu",
+            "Rode `ubuntu-drivers devices` no terminal para ver o motivo.",
+        );
+    }
+    let dispositivos = dispositivos_drivers(&s.saida);
+    let mut pendentes: Vec<(String, String)> = Vec::new();
+    let mut instalados: Vec<(String, String)> = Vec::new();
+    for d in dispositivos {
+        let Some(pacote) = d.recomendado else {
+            continue;
+        };
+        let modelo = d.modelo.unwrap_or_else(|| "dispositivo".to_string());
+        if f.comando("dpkg-query", &["-W", "-f=${db:Status-Status}", &pacote])
+            .is_ok_and(|s| pacote_instalado(&s))
+        {
+            instalados.push((modelo, pacote));
+        } else {
+            pendentes.push((modelo, pacote));
+        }
+    }
+    if !pendentes.is_empty() {
+        let lista: Vec<String> = pendentes
+            .iter()
+            .map(|(m, p)| format!("{m} ({p})"))
+            .collect();
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Aviso,
+            format!("driver recomendado não instalado: {}", lista.join(", ")),
+            "Instale com `sudo ubuntu-drivers install` ou por App Store > Drivers adicionais (troca de driver pede reinício).",
+        );
+    }
+    if !instalados.is_empty() {
+        let lista: Vec<String> = instalados.iter().map(|(_, p)| p.clone()).collect();
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Ok,
+            format!("driver proprietário instalado: {}", lista.join(", ")),
+            "",
+        );
+    }
+    Resultado::novo(
+        ID,
+        NOME,
+        CAT,
+        Nivel::Ok,
+        "nenhum driver proprietário necessário (hardware coberto pelo kernel)",
+        "",
+    )
+}
+
+// --------------------------------------------------------------------------- componentes de jogos
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComponenteJogo {
+    pub nome: &'static str,
+    /// Qualquer um deles instalado basta.
+    pub pacotes: &'static [&'static str],
+    /// Sem ele os jogos (nativos e Proton) não rodam.
+    pub essencial: bool,
+}
+
+pub const COMPONENTES_JOGOS: &[ComponenteJogo] = &[
+    ComponenteJogo {
+        nome: "Vulkan",
+        pacotes: &["libvulkan1"],
+        essencial: true,
+    },
+    ComponenteJogo {
+        nome: "Vulkan 32 bits (Steam)",
+        pacotes: &["libvulkan1:i386"],
+        essencial: false,
+    },
+    ComponenteJogo {
+        nome: "GameMode",
+        pacotes: &["gamemode"],
+        essencial: false,
+    },
+    ComponenteJogo {
+        nome: "MangoHud",
+        pacotes: &["mangohud"],
+        essencial: false,
+    },
+    ComponenteJogo {
+        nome: "GameScope",
+        pacotes: &["gamescope"],
+        essencial: false,
+    },
+    ComponenteJogo {
+        nome: "Wine",
+        pacotes: &[
+            "wine",
+            "wine64",
+            "wine-stable",
+            "wine-stable-amd64",
+            "wine32",
+            "wine86",
+        ],
+        essencial: false,
+    },
+    ComponenteJogo {
+        nome: "Steam",
+        pacotes: &["steam-installer", "steam", "steam-launcher"],
+        essencial: false,
+    },
+];
+
+/// Pacotes instalados de `dpkg-query -W -f='${binary:Package}\t${db:Status-Status}\t${Version}'`.
+/// O sufixo de arquitetura é removido, exceto `:i386` (que é o que identifica o Vulkan de 32 bits).
+pub fn pacotes_instalados(saida: &str) -> HashSet<String> {
+    saida
+        .lines()
+        .filter_map(|l| {
+            let mut c = l.split('\t');
+            let nome = c.next()?;
+            (c.next()?.trim() == "installed").then(|| match nome.rsplit_once(':') {
+                Some((_, "i386")) => nome.to_string(),
+                Some((base, _)) => base.to_string(),
+                None => nome.to_string(),
+            })
+        })
+        .collect()
+}
+
+pub fn jogos(f: &dyn Fonte) -> Resultado {
+    const ID: &str = "jogos";
+    const NOME: &str = "Componentes de jogos";
+    const CAT: &str = "Jogos";
+    let Ok(s) = f.comando(
+        "dpkg-query",
+        &[
+            "-W",
+            "-f=${binary:Package}\t${db:Status-Status}\t${Version}\n",
+            "gamemode",
+            "mangohud",
+            "gamescope",
+            "wine",
+            "wine64",
+            "wine-stable",
+            "wine-stable-amd64",
+            "wine32",
+            "wine86",
+            "steam-installer",
+            "steam",
+            "steam-launcher",
+            "libvulkan1",
+            "libvulkan1:i386",
+        ],
+    ) else {
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Inaplicavel,
+            "dpkg-query não disponível (só Debian/Ubuntu)",
+            "",
+        );
+    };
+    if s.expirou {
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Inaplicavel,
+            "dpkg-query demorou demais",
+            "",
+        );
+    }
+    let instalados = pacotes_instalados(&s.saida);
+    let ok = |c: &ComponenteJogo| c.pacotes.iter().any(|p| instalados.contains(*p));
+    let presentes: Vec<&str> = COMPONENTES_JOGOS
+        .iter()
+        .filter(|c| ok(c))
+        .map(|c| c.nome)
+        .collect();
+    let faltando: Vec<&ComponenteJogo> = COMPONENTES_JOGOS.iter().filter(|c| !ok(c)).collect();
+    let nivel = if faltando.iter().any(|c| c.essencial) {
+        Nivel::Aviso
+    } else if !faltando.is_empty() {
+        Nivel::Info
+    } else {
+        Nivel::Ok
+    };
+    let mut detalhe = format!(
+        "instalados: {}",
+        if presentes.is_empty() {
+            "nenhum".to_string()
+        } else {
+            presentes.join(", ")
+        }
+    );
+    if !faltando.is_empty() {
+        let nomes: Vec<&str> = faltando.iter().map(|c| c.nome).collect();
+        detalhe.push_str(&format!("; não instalados: {}", nomes.join(", ")));
+    }
+    let dica = if faltando.is_empty() {
+        String::new()
+    } else {
+        let pacotes: Vec<&str> = faltando.iter().map(|c| c.pacotes[0]).collect();
+        let gamemode = presentes.contains(&"GameMode");
+        format!(
+            "`sudo apt install {}` (só o que for usar).{}",
+            pacotes.join(" "),
+            if gamemode {
+                " GameMode: rode o jogo com `gamemoderun <jogo>`; no Steam, opção de lançamento `gamemoderun %command%`."
+            } else {
+                ""
+            }
+        )
+    };
+    Resultado::novo(ID, NOME, CAT, nivel, detalhe, dica)
+}
+
 // --------------------------------------------------------------------------- testes: uma fonte falsa
 
 #[cfg(test)]
 pub mod testes {
     use super::*;
-    use crate::Saida;
     use std::collections::HashMap as Map;
     use std::path::PathBuf;
 
@@ -1250,6 +1625,136 @@ pub mod testes {
             r.detalhe.contains("1.5 GB") && r.detalhe.contains("2 revisão(ões)"),
             "{}",
             r.detalhe
+        );
+    }
+
+    #[test]
+    fn firmware_atualizacoes_firmware() {
+        let vazio = r#"{"Devices": []}"#;
+        assert_eq!(atualizacoes_firmware(vazio), Some(vec![]));
+        let com = r#"{"Devices": [
+            {"Name": "System Firmware", "Updates": [{"Version": "1.23.4"}]},
+            {"Name": "TPM", "Updates": [{"Version": "7"}, {"Version": "8"}]},
+            {"Name": "UEFI dbx", "Updates": []}
+        ]}"#;
+        assert_eq!(
+            atualizacoes_firmware(com),
+            Some(vec![("System Firmware".into(), 1), ("TPM".into(), 2)])
+        );
+        assert_eq!(atualizacoes_firmware("não é json"), None);
+
+        let r = linux(FonteFalsa::default().cmd("fwupdmgr", vazio)).rodar("firmware");
+        assert_eq!(r.nivel, Nivel::Ok);
+        let r = linux(FonteFalsa::default().cmd("fwupdmgr", com)).rodar("firmware");
+        assert_eq!(r.nivel, Nivel::Aviso);
+        assert!(
+            r.detalhe
+                .starts_with("3 atualização(ões) de firmware: System Firmware (1), TPM (2)")
+                && r.dica.contains("fwupdmgr update"),
+            "{}",
+            r.detalhe
+        );
+        // o daemon falhou (código 1, saída vazia): não é "nenhuma atualização", é "não sei"
+        let f = FonteFalsa {
+            comandos: [(
+                "fwupdmgr".to_string(),
+                Saida {
+                    codigo: 1,
+                    ..Saida::ok("")
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        assert_eq!(linux(f).rodar("firmware").nivel, Nivel::Inaplicavel);
+        assert_eq!(
+            linux(FonteFalsa::default()).rodar("firmware").nivel,
+            Nivel::Inaplicavel
+        );
+    }
+
+    #[test]
+    fn drivers_proprietarios() {
+        let saida = "== /sys/devices/pci0000:00/0000:00:01.0/0000:01:00.0 ==\nmodalias : pci:v000010DEd0000139B\nvendor   : NVIDIA Corporation\nmodel    : GM107M [GeForce GTX 860M]\ndriver   : nvidia-driver-470 - distro non-free recommended\ndriver   : nvidia-driver-460 - distro non-free\ndriver   : nvidia-driver-450-server - distro non-free\ndriver   : xserver-xorg-video-nouveau - distro free builtin\n\n== /sys/devices/pci0000:00/0000:00:02.0 ==\nmodalias : pci:v00008086d00001916\nvendor   : Intel Corporation\nmodel    : HD Graphics 5500\ndriver   : i915 - distro free builtin\n\n";
+        let d = dispositivos_drivers(saida);
+        assert_eq!(
+            d.len(),
+            1,
+            "só o dispositivo com driver recomendado que não é builtin conta"
+        );
+        assert_eq!(d[0].modelo.as_deref(), Some("GM107M [GeForce GTX 860M]"));
+        assert_eq!(d[0].recomendado.as_deref(), Some("nvidia-driver-470"));
+        assert!(dispositivos_drivers("").is_empty());
+
+        let f = FonteFalsa::default()
+            .cmd("ubuntu-drivers", saida)
+            .cmd("dpkg-query", "installed\n");
+        let r = linux(f).rodar("drivers");
+        assert_eq!(r.nivel, Nivel::Ok);
+        assert_eq!(
+            r.detalhe,
+            "driver proprietário instalado: nvidia-driver-470"
+        );
+        let f = FonteFalsa::default()
+            .cmd("ubuntu-drivers", saida)
+            .cmd("dpkg-query", "not-installed\n");
+        let r = linux(f).rodar("drivers");
+        assert_eq!(r.nivel, Nivel::Aviso);
+        assert_eq!(
+            r.detalhe,
+            "driver recomendado não instalado: GM107M [GeForce GTX 860M] (nvidia-driver-470)"
+        );
+        assert!(r.dica.contains("ubuntu-drivers install"), "{}", r.dica);
+        let r = linux(FonteFalsa::default().cmd("ubuntu-drivers", "")).rodar("drivers");
+        assert_eq!(r.nivel, Nivel::Ok);
+        assert!(
+            r.detalhe.contains("nenhum driver proprietário"),
+            "{}",
+            r.detalhe
+        );
+        assert_eq!(
+            linux(FonteFalsa::default()).rodar("drivers").nivel,
+            Nivel::Inaplicavel
+        );
+    }
+
+    #[test]
+    fn componentes_de_jogos() {
+        let s = "gamemode\tinstalled\t1.8.1-2build1\nlibvulkan1:amd64\tinstalled\t1.3.275\nwine\tconfig-files\t9.0\nlibvulkan1:i386\tinstalled\t1.3.275\n";
+        let i = pacotes_instalados(s);
+        assert!(
+            i.contains("gamemode") && i.contains("libvulkan1") && i.contains("libvulkan1:i386")
+        );
+        assert!(!i.contains("wine"), "config-files não é instalado");
+        assert_eq!(
+            pacotes_instalados("a\tinstalled\t1b\tinstalled\t2"),
+            HashSet::from(["a".to_string()]),
+            "um registro por linha; sem a quebra, o segundo nome nem existe"
+        );
+
+        // esta máquina: Vulkan e GameMode, sem o resto
+        let f = FonteFalsa::default().cmd("dpkg-query", s);
+        let r = linux(f).rodar("jogos");
+        assert_eq!(r.nivel, Nivel::Info);
+        assert_eq!(r.detalhe, "instalados: Vulkan, Vulkan 32 bits (Steam), GameMode; não instalados: MangoHud, GameScope, Wine, Steam");
+        assert!(
+            r.dica
+                .starts_with("`sudo apt install mangohud gamescope wine steam-installer`")
+                && r.dica.contains("gamemoderun"),
+            "{}",
+            r.dica
+        );
+
+        let r = linux(FonteFalsa::default().cmd("dpkg-query", "")).rodar("jogos");
+        assert_eq!(r.nivel, Nivel::Aviso, "sem Vulkan os jogos não rodam");
+        let tudo = "gamemode\tinstalled\t1\nmangohud\tinstalled\t1\ngamescope\tinstalled\t1\nwine64\tinstalled\t1\nsteam-installer\tinstalled\t1\nlibvulkan1\tinstalled\t1\nlibvulkan1:i386\tinstalled\t1\n";
+        let r = linux(FonteFalsa::default().cmd("dpkg-query", tudo)).rodar("jogos");
+        assert_eq!(r.nivel, Nivel::Ok);
+        assert!(r.dica.is_empty());
+        assert_eq!(
+            linux(FonteFalsa::default()).rodar("jogos").nivel,
+            Nivel::Inaplicavel
         );
     }
 

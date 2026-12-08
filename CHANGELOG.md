@@ -5,7 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Adicionado
-- **Versão para Linux em Rust** (pasta `linux/`), começo da reescrita: **Saúde do PC somente leitura** por linha de comando (`driverprecision saude`), com 12 verificações — kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, cache de pacotes. Sem interface ainda; sem nada que precise de root. CI próprio (`Rust (Linux)`): fmt, clippy, testes e a Saúde rodando no próprio runner.
+- **Versão para Linux em Rust** (pasta `linux/`), começo da reescrita, com a mesma cara do app do Windows (tema escuro, menu lateral com a logo, tabela com cabeçalho e categorias expansíveis, botões na base): **Saúde do PC somente leitura** com **15 verificações** — kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, **firmware pelo LVFS (`fwupdmgr`)**, **driver proprietário recomendado (`ubuntu-drivers`)**, **componentes de jogos (Vulkan, GameMode, MangoHud, GameScope, Wine, Steam)** e cache de pacotes. Interface gráfica (`egui`) e linha de comando (`driverprecision saude`, `--json`), os dois sobre o mesmo motor. Sem nada que precise de root. CI próprio (`Rust (Linux)`): fmt, clippy, testes, builds com e sem janela e a Saúde rodando no próprio runner.
 
 ## [1.6.1] - 2026-12-07
 

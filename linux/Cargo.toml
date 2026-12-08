@@ -15,6 +15,7 @@ dp-platform = { path = "crates/dp-platform" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release]
 lto = true

@@ -1,12 +1,16 @@
 # DriverPrecision para Linux (Rust)
 
-Reescrita do DriverPrecision em Rust, começando pelo Linux (Ubuntu 24.04, `.deb`). Somente leitura
-nesta fase: nada aqui pede senha ou altera o sistema.
+Reescrita do DriverPrecision em Rust, começando pelo Linux (Ubuntu 24.04, `.deb`). A janela tem a
+mesma identidade visual do app do Windows: tema escuro, menu lateral com a logo, tabela com
+cabeçalho e categorias expansíveis, msg colorida no topo e os botões na base — sem a área de
+"Reparos", que no Linux entra depois, com o binário privilegiado (`pkexec`). Nesta fase tudo é
+**somente leitura**: nada pede senha.
 
 ```
-cargo run -- saude            # Saúde do PC na tela
-cargo run -- saude --json     # o mesmo relatório em JSON
-cargo test                    # 23 testes: regras, parsers e cada verificação com uma fonte falsa
+cargo run --                   # abre a janela com a Saúde do PC
+cargo run -- saude             # a mesma Saúde na linha de comando
+cargo run -- saude --json      # o relatório em JSON
+cargo test                     # 26 testes: regras, parsers e cada verificação com uma fonte falsa
 ```
 
 ## Layout
@@ -15,22 +19,43 @@ cargo test                    # 23 testes: regras, parsers e cada verificação 
 |---|---|---|
 | `dp-core` | Níveis (`Ok`…`Atencao`), `Resultado`, `Relatorio` e as regras puras (quanto de disco livre é aviso, saúde da bateria…) | nenhuma chamada de sistema |
 | `dp-platform` | A trait `Fonte` (arquivo, listagem, comando sem shell com timeout, espaço em disco) e a Saúde do Linux sobre ela | nada de interface |
-| `driverprecision` | O binário: hoje CLI; a interface (`egui`) entra aqui usando o mesmo `SaudeLinux` | regras |
+| `driverprecision` | O binário: a janela (`egui`/`eframe`) e a linha de comando, os dois sobre o mesmo `SaudeLinux` | regras |
 
 Toda leitura passa por `Fonte`: os testes usam uma fonte falsa com as saídas reais das ferramentas
-(`lsblk`, `systemctl`, `pro security-status`…), então cada verificação é testável em qualquer máquina.
+(`lsblk`, `systemctl`, `pro security-status`, `ubuntu-drivers devices`…), então cada verificação é
+testável em qualquer máquina. Comandos rodam **sem shell**, com `LC_ALL=C` e timeout de 20 s.
+
+A janela é a feature padrão `gui`; para compilar só a linha de comando (servidor, CI mínimo):
+
+```
+cargo build --release --no-default-features -p driverprecision
+```
+
+### Libs de desenvolvimento da janela (uma vez)
+
+```
+sudo apt install pkg-config libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libfontconfig1-dev
+```
 
 ## Verificações (v0.1)
 
-Kernel e reinício pendente, atualizações de segurança (`pro`), serviços com falha, erros deste boot
-(`journalctl`), relógio (NTP), rede/DNS, espaço em disco, TRIM do SSD, SMART (por enquanto só
-detecta o `smartctl`; a leitura exige root e entra na etapa privilegiada), memória e swap, bateria,
-cache de pacotes (apt e revisões antigas de snap).
+| Categoria | Verificações |
+|---|---|
+| Sistema | Kernel e reinício pendente (kernel mais novo em `/boot`, `reboot_required` do `pro`), atualizações de segurança (`pro security-status`), serviços com falha (`systemctl --failed`), erros deste boot (`journalctl -b -p err`), relógio (NTP) |
+| Rede | DNS resolvendo (com timeout) e servidores em `/etc/resolv.conf` |
+| Hardware | Espaço em disco (o pior ponto de montagem real), TRIM do SSD (`lsblk -D` + `fstrim.timer`), SMART (por enquanto só detecta o `smartctl`; a leitura exige root e entra na etapa privilegiada), memória e swap, bateria (`/sys/class/power_supply`) |
+| Drivers e firmware | Atualizações de firmware (`fwupdmgr get-updates`, LVFS), driver proprietário recomendado pelo Ubuntu (`ubuntu-drivers devices` + `dpkg-query`) |
+| Jogos | Vulkan, Vulkan 32 bits, GameMode, MangoHud, GameScope, Wine, Steam (`dpkg-query`) |
+| Limpeza | Cache do apt e revisões antigas de snap (só mede; a limpeza entra com o `pkexec`) |
+
+O que a ferramenta não existe ou não responde é **"não se aplica"**, nunca "OK": não se afirma que
+está tudo bem sem ter olhado.
 
 ## Próximos passos
 
-1. Interface gráfica (`egui`) com a lista da Saúde.
-2. Firmware (`fwupdmgr`) e drivers proprietários (`ubuntu-drivers`) no lugar das telas "Drivers".
-3. Otimização com o modelo de privilégio: a GUI roda como usuário; um binário separado faz a ação
-   privilegiada via `pkexec`/polkit, com backup transacional e desfazer.
-4. Pacote `.deb`.
+1. Otimização com o modelo de privilégio: a janela roda como usuário; um binário separado faz a ação
+   privilegiada via `pkexec`/polkit, com backup transacional e desfazer. Primeiros ajustes: TRIM,
+   limpeza de pacotes, fstrim/SMART, ativar NTP.
+2. SMART real (via `smartctl -j`, no binário privilegiado).
+3. Pacote `.deb` (`dpkg-buildpackage`), ícone e `.desktop`.
+4. Windows e macOS em Rust, reaproveitando `dp-core` e trocando só `dp-platform`.
