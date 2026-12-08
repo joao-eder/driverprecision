@@ -58,27 +58,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Commits que só mudam documentação/worksflows não disparam o Rust (Linux) (filtro de
-          # caminhos), mas o código verificado é o mesmo: aceita CI aprovado no commit ou em um
-          # ancestral imediato (até 6 níveis). A listagem por commit também demora a indexar:
-          # tenta por até 3 minutos antes de negar.
+          # `gh run list --commit` devolve vazio até para commits que têm run verde (observado
+          # neste repositório), e commits de docs/workflows nem disparam CI (filtro de caminhos).
+          # Então: caminhamos os pais de verdade (6 níveis) e comparamos o headSha das últimas
+          # 30 runs localmente, tentando por até 3 minutos antes de negar.
+          shas=""; s="${{ github.sha }}"
+          for i in 1 2 3 4 5 6; do
+            shas="$shas$s\\n"
+            s=$(gh api "repos/${{ github.repository }}/commits/$s" --jq '.parents[0].sha') || break
+            [ -n "$s" ] || break
+          done
           aprovado=false
           for tentativa in 1 2 3 4 5 6; do
-            for s in $(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '.sha, (.parents[].sha)' | head -n 6); do
-              n=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --commit "$s" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0')
-              if [ "$n" = "true" ]; then
-                aprovado=true
-                echo "Rust (Linux): aprovado em $s"
-                break 2
-              fi
-            done
-            echo "tentativa $tentativa: Rust (Linux) ainda não aparece neste commit nem nos ancestrais; aguardando 30s..." >&2
+            n=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --limit 30 --json conclusion,headSha --jq "[.[] | select(.conclusion == \"success\") | select(.headSha as \$h | (\"$shas\" | split(\"\\n\") | index(\$h)) != null)] | length > 0") || true
+            [ "$n" = "true" ] && aprovado=true && break
+            echo "tentativa $tentativa: sem run verde neste commit nem nos ancestrais; aguardando 30s..." >&2
             sleep 30
           done
           if [ "$aprovado" != "true" ]; then
-            echo "Rust (Linux) não terminou com sucesso no commit ${{ github.sha }} nem nos ancestrais: nada é publicado" >&2
+            echo "Rust (Linux) sem CI aprovado no commit ${{ github.sha }} nem nos ancestrais: nada é publicado" >&2
             exit 1
           fi
+          echo "Rust (Linux): CI aprovado no commit ou num ancestral"
 
       - name: Testes
         if: steps.v.outputs.publicar == 'sim'
