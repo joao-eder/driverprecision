@@ -68,8 +68,8 @@ jobs:
         run: |
           foreach ($wf in "ci.yml", "integracao.yml") {
             $aprovado = gh run list --repo "${{ github.repository }}" --workflow $wf --commit $env:SHA --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0'
-            if ($LASTEXITCODE -ne 0 -or "$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit $env:SHA: nada é publicado" }
-            Write-Host "$wf: aprovado em $env:SHA"
+            if ($LASTEXITCODE -ne 0 -or "$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit ${env:SHA}: nada é publicado" }
+            Write-Host "${wf}: aprovado em $env:SHA"
           }
 
       - name: Testes
