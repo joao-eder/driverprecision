@@ -1041,6 +1041,24 @@ pub fn drivers(f: &dyn Fonte) -> Resultado {
 
 // --------------------------------------------------------------------------- componentes de jogos
 
+/// Os pacotes que a verificação (e a página Jogos) consultam no dpkg.
+pub const PACOTES_JOGOS: &[&str] = &[
+    "gamemode",
+    "mangohud",
+    "gamescope",
+    "wine",
+    "wine64",
+    "wine-stable",
+    "wine-stable-amd64",
+    "wine32",
+    "wine86",
+    "steam-installer",
+    "steam",
+    "steam-launcher",
+    "libvulkan1",
+    "libvulkan1:i386",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComponenteJogo {
     pub nome: &'static str,
@@ -1116,27 +1134,12 @@ pub fn jogos(f: &dyn Fonte) -> Resultado {
     const ID: &str = "jogos";
     const NOME: &str = "Componentes de jogos";
     const CAT: &str = "Jogos";
-    let Ok(s) = f.comando(
-        "dpkg-query",
-        &[
-            "-W",
-            "-f=${binary:Package}\t${db:Status-Status}\t${Version}\n",
-            "gamemode",
-            "mangohud",
-            "gamescope",
-            "wine",
-            "wine64",
-            "wine-stable",
-            "wine-stable-amd64",
-            "wine32",
-            "wine86",
-            "steam-installer",
-            "steam",
-            "steam-launcher",
-            "libvulkan1",
-            "libvulkan1:i386",
-        ],
-    ) else {
+    let mut args = vec![
+        "-W",
+        "-f=${binary:Package}\t${db:Status-Status}\t${Version}\n",
+    ];
+    args.extend(PACOTES_JOGOS.iter().copied());
+    let Ok(s) = f.comando("dpkg-query", &args) else {
         return Resultado::novo(
             ID,
             NOME,

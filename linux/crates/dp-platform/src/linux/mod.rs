@@ -1,10 +1,16 @@
-//! Saúde do PC no Linux: somente leitura, sem root.
+//! Saúde, Drivers, Jogos e Otimização no Linux.
 //!
 //! Cada verificação lê `/proc`, `/sys` ou uma ferramenta do sistema (sempre por [`Fonte`], nunca
-//! por shell). O que precisa de root (SMART, firmware) aparece como "não se aplica" com o motivo,
-//! até existir o binário privilegiado.
+//! por shell). Tudo é somente leitura: o que muda o sistema é o binário privilegiado
+//! (`driverprecision-priv`), que a GUI chama por `pkexec` e que pede a senha do usuário.
 
 mod checks;
+mod paginas;
+
+pub use paginas::{
+    DadosDrivers, DispositivoDriver, DriversLinux, EstadoComponente, EstadoJogos,
+    FirmwareAtualizacao, JogosLinux, OtimizacaoLinux, VERIFICACOES_OTIMIZACAO,
+};
 
 use crate::Fonte;
 use dp_core::{Relatorio, Resultado};

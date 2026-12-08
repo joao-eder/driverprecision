@@ -15,7 +15,9 @@ trap 'rm -rf "$ESTAGIO"' EXIT
 
 # ---------------------------------------------------------------- árvore do pacote
 install -Dm755 "$BINARIO" "$ESTAGIO/usr/bin/driverprecision"
+install -Dm755 "$RAIZ/target/release/driverprecision-priv" "$ESTAGIO/usr/bin/driverprecision-priv"
 install -Dm644 pacote/driverprecision.desktop "$ESTAGIO/usr/share/applications/driverprecision.desktop"
+install -Dm644 pacote/com.driverprecision.policy "$ESTAGIO/usr/share/polkit-1/actions/com.driverprecision.policy"
 install -Dm644 ../assets/logo_44.png "$ESTAGIO/usr/share/icons/hicolor/64x64/apps/driverprecision.png"
 install -Dm644 ../assets/logo.png "$ESTAGIO/usr/share/icons/hicolor/256x256/apps/driverprecision.png"
 install -Dm644 ../README.md "$ESTAGIO/usr/share/doc/driverprecision/README.md"
@@ -30,14 +32,14 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: joao-eder <joao70eder@gmail.com>
-Depends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1
-Suggests: smartmontools, fwupd
+Depends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1, polkitd
+Suggests: smartmontools, fwupd, ubuntu-drivers-common
 Homepage: https://github.com/joao-eder/driverprecision
 Description: DriverPrecision — Seu PC em dia (Linux)
- Saúde do PC em uma olhada só: kernel e reinício pendente, atualizações de
- segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco,
- TRIM do SSD, memória, bateria, firmware (LVFS), drivers proprietários e
- componentes de jogos. A verificação é somente leitura: nada é alterado.
+ Saúde do PC, drivers e firmware (LVFS), componentes de jogos e otimização
+ em uma olhada só, com a mesma interface do app do Windows. A verificação é
+ somente leitura; as ações (instalar pacotes, atualizar firmware) passam pelo
+ driverprecision-priv via pkexec, com registro para desfazer.
 CABECA
 
 # ---------------------------------------------------------------- DEBIAN/conffiles? não há. md5sums:

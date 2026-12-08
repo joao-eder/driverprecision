@@ -7,11 +7,23 @@ cabeçalho e categorias expansíveis, msg colorida no topo e os botões na base 
 **somente leitura**: nada pede senha.
 
 ```
-cargo run --                   # abre a janela com a Saúde do PC
-cargo run -- saude             # a mesma Saúde na linha de comando
-cargo run -- saude --json      # o relatório em JSON
-cargo test                     # 26 testes: regras, parsers e cada verificação com uma fonte falsa
+cargo run --                             # abre a janela
+cargo run -- saude [--json]              # as 15 verificações de Saúde
+cargo run -- drivers [--json]            # firmware (LVFS) e drivers proprietários
+cargo run -- jogos [--json]              # Vulkan, GameMode, MangoHud, GameScope, Wine, Steam
+cargo run -- otimiza [--json]            # boot, energia, inicialização e limpeza
+cargo test                               # 40 testes: regras, parsers e cada verificação com uma fonte falsa
 ```
+
+### Páginas e ações (modelo de privilégio)
+
+A **leitura é sempre livre**. O que muda o sistema vai pelo binário privilegiado
+`driverprecision-priv` (crate `dp-priv`), que a janela chama por `pkexec` — o polkit pede a senha
+do usuário (política `pacote/com.driverprecision.policy`). O helper aceita uma lista fechada de
+ações (`instalar`, `remover`, `firmware`, `trim`, `desfazer`), valida os nomes de pacote (sem
+shell, sem opções), e **registra toda ação em `/var/lib/driverprecision/acoes.json` antes de
+executar**: se não conseguiu registrar, não executa. O botão **Desfazer** reverte na ordem inversa
+(instalar vira remover, e vice-versa).
 
 ### Pacote `.deb`
 
@@ -31,8 +43,9 @@ release `linux-vX.Y.Z` do GitHub quando a versão do `Cargo.toml` ainda não tem
 | Crate | O que é | O que não faz |
 |---|---|---|
 | `dp-core` | Níveis (`Ok`…`Atencao`), `Resultado`, `Relatorio` e as regras puras (quanto de disco livre é aviso, saúde da bateria…) | nenhuma chamada de sistema |
-| `dp-platform` | A trait `Fonte` (arquivo, listagem, comando sem shell com timeout, espaço em disco) e a Saúde do Linux sobre ela | nada de interface |
-| `driverprecision` | O binário: a janela (`egui`/`eframe`) e a linha de comando, os dois sobre o mesmo `SaudeLinux` | regras |
+| `dp-platform` | A trait `Fonte` (arquivo, listagem, comando sem shell com timeout, espaço em disco) e o Linux sobre ela: Saúde, Drivers, Jogos, Otimização | nada de interface |
+| `driverprecision` | O binário: a janela (`egui`/`eframe`) e a linha de comando, os dois sobre os mesmos coletores | regras e ações privilegiadas |
+| `dp-priv` | O único pedaço que roda com privilégio (`driverprecision-priv`, via pkexec): apt/fwupd/fstrim com registro para desfazer | qualquer coisa além da lista fechada de ações |
 
 Toda leitura passa por `Fonte`: os testes usam uma fonte falsa com as saídas reais das ferramentas
 (`lsblk`, `systemctl`, `pro security-status`, `ubuntu-drivers devices`…), então cada verificação é

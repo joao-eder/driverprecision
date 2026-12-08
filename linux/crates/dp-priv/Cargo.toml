@@ -1,0 +1,16 @@
+[package]
+name = "dp-priv"
+description = "O único pedaço do DriverPrecision que roda com privilégio: instala/remove pacotes e atualiza firmware, sempre com registro para desfazer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "driverprecision-priv"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }

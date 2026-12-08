@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="com.driverprecision.priv">
+    <description>Run DriverPrecision system actions</description>
+    <description xml:lang="pt">Executar ações do sistema pelo DriverPrecision</description>
+    <message>DriverPrecision wants to install or remove packages and update firmware. Type your password to allow it.</message>
+    <message xml:lang="pt">O DriverPrecision quer instalar ou remover pacotes e atualizar firmware. Digite a sua senha para permitir.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/driverprecision-priv</annotate>
+  </action>
+</policyconfig>

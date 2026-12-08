@@ -1,15 +1,17 @@
-//! A janela da Saúde: desenha o que `SaudeLinux` devolve, nada mais.
+//! A janela do DriverPrecision Linux: Saúde, Drivers e firmware, Jogos e Otimização.
 //!
 //! Mesma interface do app do Windows (`driverprecision_tema.py`): tema escuro, menu lateral com a
-//! logo, tabela com cabeçalho e categorias expansíveis, msg colorida e botões na base. Sem a área
-//! de "Reparos", que no Linux ainda não existe (entra com o binário privilegiado via pkexec).
-//! As verificações rodam numa thread e a janela só recebe o `Relatorio` por um canal.
+//! logo, tabela com cabeçalho e categorias expansíveis, msg colorida e botões na base. A leitura é
+//! sempre livre; o que muda o sistema vai pelo `pkexec` (binário `driverprecision-priv`), que pede
+//! a senha. As verificações rodam em threads e a janela só recebe os dados por canais.
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver};
 
 use dp_core::{Nivel, Relatorio, Resultado};
-use dp_platform::linux::SaudeLinux;
+use dp_platform::linux::{
+    DadosDrivers, EstadoComponente, EstadoJogos, OtimizacaoLinux, SaudeLinux,
+};
 use dp_platform::FonteReal;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Sense,
@@ -30,6 +32,47 @@ const AZUL_ESCURO: Color32 = Color32::from_rgb(0x1d, 0x35, 0x66);
 const VERDE: Color32 = Color32::from_rgb(0x3e, 0xcf, 0x8e);
 const LARANJA: Color32 = Color32::from_rgb(0xf5, 0xa5, 0x24);
 const VERMELHO: Color32 = Color32::from_rgb(0xff, 0x5c, 0x6c);
+
+/// Caminho do binário privilegiado (instalado pelo .deb; a política de polkit trata dele).
+const PRIV: &str = "/usr/bin/driverprecision-priv";
+
+/// As páginas da janela, na ordem do menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pagina {
+    Saude,
+    Drivers,
+    Jogos,
+    Otimiza,
+}
+
+impl Pagina {
+    fn titulo(self) -> &'static str {
+        match self {
+            Pagina::Saude => "Saúde do PC",
+            Pagina::Drivers => "Drivers e firmware",
+            Pagina::Jogos => "Jogos",
+            Pagina::Otimiza => "Otimização",
+        }
+    }
+
+    fn sub(self) -> &'static str {
+        match self {
+            Pagina::Saude => "Segurança, integridade do sistema, memória e rede numa olhada só. A verificação só lê; nada é alterado.",
+            Pagina::Drivers => "Firmware pelo LVFS e drivers proprietários recomendados pelo Ubuntu. A leitura é livre; instalar e atualizar pedem a sua senha.",
+            Pagina::Jogos => "O que falta para rodar jogos: Vulkan, GameMode, MangoHud, GameScope, Wine e Steam.",
+            Pagina::Otimiza => "Tempo de boot, energia, inicialização e limpeza — tudo medido na sua máquina, com sugestões seguras.",
+        }
+    }
+
+    fn carregando(self) -> &'static str {
+        match self {
+            Pagina::Saude => "Verificando segurança, disco, memória e rede (até 1 minuto)...",
+            Pagina::Drivers => "Consultando o LVFS e o ubuntu-drivers (até 1 minuto)...",
+            Pagina::Jogos => "Conferindo os componentes de jogos...",
+            Pagina::Otimiza => "Medindo boot, energia e limpeza...",
+        }
+    }
+}
 
 /// Rótulo e cor da coluna "Situação" (os mesmos do Windows: ✔ OK, ⚠ Atenção, ✖ Problema, ℹ Informação).
 fn situacao(nivel: Nivel) -> (&'static str, Color32) {
@@ -92,6 +135,113 @@ fn linhas(r: &Relatorio) -> Vec<Linha> {
     saida
 }
 
+/// O estado geral em duas linhas, como no Windows: msg forte colorida + texto de apoio.
+fn msg_geral(r: &Relatorio) -> (String, Color32, String) {
+    let problemas = r.contar(Nivel::Atencao);
+    let avisos = r.contar(Nivel::Aviso);
+    if problemas > 0 || avisos > 0 {
+        let mut partes = Vec::new();
+        if problemas > 0 {
+            partes.push(format!("{problemas} problema(s)"));
+        }
+        if avisos > 0 {
+            partes.push(format!("{avisos} ponto(s) de atenção"));
+        }
+        (
+            format!(
+                "{}. Clique em cada um para ver o que fazer.",
+                partes.join(" e ")
+            ),
+            if problemas > 0 { VERMELHO } else { LARANJA },
+            "Clique num item para ver a dica.".to_string(),
+        )
+    } else {
+        (
+            "✔ Tudo em ordem neste PC.".to_string(),
+            VERDE,
+            "Tudo verificado; rode \"Verificar de novo\" quando quiser conferir de novo."
+                .to_string(),
+        )
+    }
+}
+
+/// A página Drivers como uma tabela: firmware pendente + dispositivos com driver recomendado.
+fn tabela_drivers(d: &DadosDrivers) -> Relatorio {
+    let mut res: Vec<Resultado> = Vec::new();
+    for fw in &d.firmware {
+        res.push(Resultado::novo(
+            &format!("fw:{}", fw.dispositivo),
+            &fw.dispositivo,
+            "Firmware (LVFS)",
+            Nivel::Aviso,
+            format!("{} atualização(ões) disponíveis", fw.quantidade),
+            "Use o botão \"Atualizar firmware\" (pede a sua senha; algumas só terminam ao reiniciar).",
+        ));
+    }
+    for dd in &d.dispositivos {
+        if dd.instalado {
+            res.push(Resultado::novo(
+                &format!("drv:{}", dd.modelo),
+                &dd.modelo,
+                "Drivers",
+                Nivel::Ok,
+                format!("{} instalado", dd.pacote),
+                "",
+            ));
+        } else {
+            res.push(Resultado::novo(
+                &format!("drv:{}", dd.modelo),
+                &dd.modelo,
+                "Drivers",
+                Nivel::Aviso,
+                format!("driver recomendado: {} (não instalado)", dd.pacote),
+                format!("Use o botão \"Instalar {}\" (pede a sua senha).", dd.pacote),
+            ));
+        }
+    }
+    if res.is_empty() {
+        res.push(Resultado::novo(
+            "nada",
+            "Nada pendente",
+            "Drivers e firmware",
+            Nivel::Ok,
+            "nenhuma atualização de firmware e nenhum driver proprietário recomendado pendente",
+            "",
+        ));
+    }
+    Relatorio::novo(res)
+}
+
+/// A página Jogos como uma tabela: um item por componente.
+fn tabela_jogos(d: &EstadoJogos) -> Relatorio {
+    let res = d
+        .componentes
+        .iter()
+        .map(|c| {
+            if c.instalado {
+                Resultado::novo(
+                    &format!("jg:{}", c.nome),
+                    c.nome,
+                    "Componentes",
+                    Nivel::Ok,
+                    "instalado",
+                    "",
+                )
+            } else {
+                Resultado::novo(
+                    &format!("jg:{}", c.nome),
+                    c.nome,
+                    "Componentes",
+                    Nivel::Info,
+                    format!("não instalado ({})", c.pacote),
+                    format!("Use o botão \"Instalar {}\" (pede a sua senha).", c.pacote),
+                )
+            }
+        })
+        .collect();
+    Relatorio::novo(res)
+}
+
 /// Logo do app (a mesma do Windows), embutida no binário.
 const LOGO_PNG: &[u8] = include_bytes!("../../../../assets/logo_88.png");
 
@@ -115,51 +265,68 @@ pub fn abrir() -> eframe::Result<()> {
     eframe::run_native(
         "DriverPrecision — Seu PC em dia",
         opcoes,
-        Box::new(|cc| Ok(Box::new(SaudeApp::nova(cc)))),
+        Box::new(|cc| Ok(Box::new(Janela::nova(cc)))),
     )
 }
 
-/// Um item do menu lateral. Só a Saúde existe; os outros são o roteiro (e dizem isso).
+/// Um item do menu lateral.
 struct ItemMenu {
     titulo: &'static str,
     descricao: &'static str,
-    ativo: bool,
+    pagina: Pagina,
 }
 
 const ITENS_MENU: &[ItemMenu] = &[
     ItemMenu {
         titulo: "Saúde do PC",
-        descricao: "Segurança e reparos",
-        ativo: true,
+        descricao: "Segurança, rede e hardware",
+        pagina: Pagina::Saude,
     },
     ItemMenu {
         titulo: "Drivers e firmware",
-        descricao: "Em breve",
-        ativo: false,
+        descricao: "LVFS e drivers do Ubuntu",
+        pagina: Pagina::Drivers,
     },
     ItemMenu {
         titulo: "Jogos",
-        descricao: "Em breve",
-        ativo: false,
+        descricao: "Vulkan, GameMode e mais",
+        pagina: Pagina::Jogos,
     },
     ItemMenu {
         titulo: "Otimização",
-        descricao: "Em breve",
-        ativo: false,
+        descricao: "Boot, energia e limpeza",
+        pagina: Pagina::Otimiza,
     },
 ];
 
-struct SaudeApp {
-    logo: egui::TextureHandle,
+/// Relatório de uma página que carrega por canal (Saúde e Otimização).
+struct Carrega {
     rx: Receiver<Relatorio>,
     relatorio: Option<Relatorio>,
     rodando: bool,
+}
+
+/// A janela inteira.
+struct Janela {
+    logo: egui::TextureHandle,
+    atual: Pagina,
+    saude: Carrega,
+    otimiza: Carrega,
+    drivers: Option<DadosDrivers>,
+    rx_drivers: Receiver<DadosDrivers>,
+    drivers_rodando: bool,
+    jogos: Option<EstadoJogos>,
+    rx_jogos: Receiver<EstadoJogos>,
+    jogos_rodando: bool,
     selecionado: Option<String>,
     detalhes_aberto: bool,
     colapsados: HashSet<String>,
+    /// Ação via pkexec em andamento (o canal traz (ok, mensagem)).
+    rx_acao: Option<Receiver<(bool, String)>>,
+    resultado_acao: Option<(bool, String)>,
 }
 
-impl SaudeApp {
+impl Janela {
     fn nova(cc: &eframe::CreationContext<'_>) -> Self {
         let mut vis = egui::Visuals::dark();
         vis.panel_fill = FUNDO;
@@ -170,27 +337,145 @@ impl SaudeApp {
         vis.selection.stroke = Stroke::new(1.0, AZUL);
         cc.egui_ctx.set_visuals(vis);
 
-        let mut app = SaudeApp {
+        let mut j = Janela {
             logo: textura_logo(&cc.egui_ctx),
-            rx: mpsc::channel().1,
-            relatorio: None,
-            rodando: false,
+            atual: Pagina::Saude,
+            saude: Carrega {
+                rx: mpsc::channel().1,
+                relatorio: None,
+                rodando: false,
+            },
+            otimiza: Carrega {
+                rx: mpsc::channel().1,
+                relatorio: None,
+                rodando: false,
+            },
+            drivers: None,
+            rx_drivers: mpsc::channel().1,
+            drivers_rodando: false,
+            jogos: None,
+            rx_jogos: mpsc::channel().1,
+            jogos_rodando: false,
             selecionado: None,
             detalhes_aberto: false,
             colapsados: HashSet::new(),
+            rx_acao: None,
+            resultado_acao: None,
         };
-        app.verificar();
-        app
+        j.carregar(Pagina::Saude);
+        j
     }
 
-    fn verificar(&mut self) {
-        let (tx, rx) = mpsc::channel();
-        self.rx = rx;
-        self.rodando = true;
+    /// Dispara a leitura da página (em threads; a janela recebe por canal).
+    fn carregar(&mut self, pagina: Pagina) {
         self.selecionado = None;
+        match pagina {
+            Pagina::Saude => {
+                let (tx, rx) = mpsc::channel();
+                self.saude = Carrega {
+                    rx,
+                    relatorio: None,
+                    rodando: true,
+                };
+                std::thread::spawn(move || {
+                    let _ = tx.send(SaudeLinux::nova(FonteReal).relatorio());
+                });
+            }
+            Pagina::Otimiza => {
+                let (tx, rx) = mpsc::channel();
+                self.otimiza = Carrega {
+                    rx,
+                    relatorio: None,
+                    rodando: true,
+                };
+                std::thread::spawn(move || {
+                    let _ = tx.send(OtimizacaoLinux::nova(FonteReal).relatorio());
+                });
+            }
+            Pagina::Drivers => {
+                let (tx, rx) = mpsc::channel();
+                self.rx_drivers = rx;
+                self.drivers = None;
+                self.drivers_rodando = true;
+                std::thread::spawn(move || {
+                    let _ = tx.send(DadosDrivers::coletar(&FonteReal));
+                });
+            }
+            Pagina::Jogos => {
+                let (tx, rx) = mpsc::channel();
+                self.rx_jogos = rx;
+                self.jogos = None;
+                self.jogos_rodando = true;
+                std::thread::spawn(move || {
+                    let _ = tx.send(EstadoJogos::coletar(&FonteReal));
+                });
+            }
+        }
+    }
+
+    /// Ação privilegiada via pkexec (o polkit pede a senha do usuário).
+    fn executar(&mut self, args: &[&str]) {
+        if self.rx_acao.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.rx_acao = Some(rx);
+        self.resultado_acao = None;
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         std::thread::spawn(move || {
-            let _ = tx.send(SaudeLinux::nova(FonteReal).relatorio());
+            let saida = std::process::Command::new("pkexec")
+                .arg(PRIV)
+                .args(&args)
+                .output();
+            let (ok, msg) = match saida {
+                Ok(o) if o.status.success() => (true, "concluído".to_string()),
+                Ok(o) => {
+                    let erro = String::from_utf8_lossy(&o.stderr);
+                    if erro.contains("dismissed")
+                        || erro.contains("canceled")
+                        || erro.contains("cancelled")
+                    {
+                        (false, "cancelado por você".to_string())
+                    } else {
+                        let ultima = erro.trim().lines().last().unwrap_or("").to_string();
+                        (
+                            false,
+                            format!(
+                                "falhou (código {}): {}",
+                                o.status.code().unwrap_or(-1),
+                                ultima
+                            ),
+                        )
+                    }
+                }
+                Err(e) => (false, format!("não consegui rodar o pkexec ({e})")),
+            };
+            let _ = tx.send((ok, msg));
         });
+    }
+
+    /// O relatório mostrado na tabela da página atual, se já carregou.
+    fn tabela(&self) -> Option<Relatorio> {
+        match self.atual {
+            Pagina::Saude => self.saude.relatorio.clone(),
+            Pagina::Otimiza => self.otimiza.relatorio.clone(),
+            Pagina::Drivers => self.drivers.as_ref().map(tabela_drivers),
+            Pagina::Jogos => self.jogos.as_ref().map(tabela_jogos),
+        }
+    }
+
+    fn rodando(&self) -> bool {
+        match self.atual {
+            Pagina::Saude => self.saude.rodando && self.saude.relatorio.is_none(),
+            Pagina::Otimiza => self.otimiza.rodando && self.otimiza.relatorio.is_none(),
+            Pagina::Drivers => self.drivers_rodando && self.drivers.is_none(),
+            Pagina::Jogos => self.jogos_rodando && self.jogos.is_none(),
+        }
+    }
+
+    /// Recarrega a página atual (depois de "Verificar de novo" ou de uma ação bem-sucedida).
+    fn recarregar(&mut self) {
+        self.carregar(self.atual);
     }
 }
 
@@ -232,11 +517,25 @@ fn botao(ui: &mut Ui, texto: &str, fundo: Color32, ativo: bool) -> bool {
     ui.add_enabled(ativo, b).clicked()
 }
 
+/// Botão azul primário ("Verificar de novo").
+fn botao_azul(ui: &mut Ui, texto: &str, ativo: bool) -> bool {
+    let b = egui::Button::new(RichText::new(texto).strong().size(14.0).color(if ativo {
+        Color32::WHITE
+    } else {
+        APAGADO
+    }))
+    .fill(if ativo { AZUL } else { CARTAO_2 })
+    .corner_radius(CornerRadius::same(4))
+    .min_size(Vec2::new(170.0, 34.0));
+    ui.add_enabled(ativo, b).clicked()
+}
+
 /// Item do menu lateral: barra azul na borda esquerda quando ativo, fundo no ativo/hover.
-fn item_menu(ui: &mut Ui, item: &ItemMenu) {
-    let ativo = item.ativo;
+fn item_menu(ui: &mut Ui, item: &ItemMenu, atual: Pagina) -> bool {
+    let ativo = item.pagina == atual;
     let borda_esq = ui.min_rect().left();
     let (rect, resp) = ui.allocate_exact_size([ui.available_width(), 48.0].into(), Sense::hover());
+    let clicado = resp.clicked();
     let hover = resp.hovered() && !ativo;
     if ativo {
         ui.painter().rect_filled(
@@ -296,6 +595,7 @@ fn item_menu(ui: &mut Ui, item: &ItemMenu) {
         ),
         egui::Label::new(RichText::new(item.descricao).size(11.0).color(APAGADO)),
     );
+    clicado
 }
 
 /// Uma linha da tabela, pintada na mão para ficar igual ao Treeview do tema: fundo inteiro, texto
@@ -334,12 +634,36 @@ fn linha_tabela(
     resp.clicked()
 }
 
-impl eframe::App for SaudeApp {
+impl eframe::App for Janela {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        if let Ok(r) = self.rx.try_recv() {
-            self.relatorio = Some(r);
-            self.rodando = false;
+        // canais: relatórios, dados e ações
+        if let Ok(r) = self.saude.rx.try_recv() {
+            self.saude.relatorio = Some(r);
+            self.saude.rodando = false;
         }
+        if let Ok(r) = self.otimiza.rx.try_recv() {
+            self.otimiza.relatorio = Some(r);
+            self.otimiza.rodando = false;
+        }
+        if let Ok(d) = self.rx_drivers.try_recv() {
+            self.drivers = Some(d);
+            self.drivers_rodando = false;
+        }
+        if let Ok(d) = self.rx_jogos.try_recv() {
+            self.jogos = Some(d);
+            self.jogos_rodando = false;
+        }
+        if let Some(rx) = &self.rx_acao {
+            if let Ok((ok, msg)) = rx.try_recv() {
+                self.rx_acao = None;
+                self.resultado_acao = Some((ok, msg));
+                if ok {
+                    self.recarregar();
+                }
+            }
+        }
+
+        let rodando = self.rodando();
 
         // ---------------------------------------------------------------- menu lateral
         egui::Panel::left("lateral")
@@ -368,7 +692,14 @@ impl eframe::App for SaudeApp {
                 });
                 ui.add_space(26.0);
                 for item in ITENS_MENU {
-                    item_menu(ui, item);
+                    if item_menu(ui, item, self.atual) && self.atual != item.pagina {
+                        self.atual = item.pagina;
+                        self.resultado_acao = None;
+                        self.detalhes_aberto = false;
+                        if self.tabela().is_none() && !self.rodando() {
+                            self.carregar(item.pagina);
+                        }
+                    }
                     ui.add_space(2.0);
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -376,7 +707,21 @@ impl eframe::App for SaudeApp {
                     ui.horizontal(|ui| {
                         ui.add_space(20.0);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("● Somente leitura").size(12.0).color(VERDE));
+                            ui.label(
+                                RichText::new(if self.rx_acao.is_some() {
+                                    "● Executando com sua senha…"
+                                } else {
+                                    "● Leitura livre · ações pedem senha"
+                                })
+                                .size(11.0)
+                                .color(
+                                    if self.rx_acao.is_some() {
+                                        LARANJA
+                                    } else {
+                                        VERDE
+                                    },
+                                ),
+                            );
                             ui.label(
                                 RichText::new(format!("Versão {}", env!("CARGO_PKG_VERSION")))
                                     .size(11.0)
@@ -387,7 +732,8 @@ impl eframe::App for SaudeApp {
                 });
             });
 
-        // ---------------------------------------------------------------- base: Detalhes | Verificar de novo
+        // ---------------------------------------------------------------- base: Detalhes | Desfazer | Verificar de novo
+        let acao_em_andamento = self.rx_acao.is_some();
         egui::Panel::bottom("base")
             .exact_size(56.0)
             .resizable(false)
@@ -411,22 +757,12 @@ impl eframe::App for SaudeApp {
                     ) {
                         self.detalhes_aberto = !self.detalhes_aberto;
                     }
+                    if botao(ui, "Desfazer", CARTAO_2, !acao_em_andamento) {
+                        self.executar(&["desfazer"]);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let b = egui::Button::new(
-                            RichText::new("Verificar de novo")
-                                .strong()
-                                .size(14.0)
-                                .color(if self.rodando {
-                                    APAGADO
-                                } else {
-                                    Color32::WHITE
-                                }),
-                        )
-                        .fill(if self.rodando { CARTAO_2 } else { AZUL })
-                        .corner_radius(CornerRadius::same(4))
-                        .min_size(Vec2::new(170.0, 34.0));
-                        if ui.add_enabled(!self.rodando, b).clicked() {
-                            self.verificar();
+                        if botao_azul(ui, "Verificar de novo", !rodando) {
+                            self.recarregar();
                         }
                     });
                 });
@@ -434,61 +770,120 @@ impl eframe::App for SaudeApp {
 
         // ---------------------------------------------------------------- página
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(FUNDO).inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 4 }))
+            .frame(Frame::new().fill(FUNDO).inner_margin(Margin {
+                left: 28,
+                right: 28,
+                top: 24,
+                bottom: 4,
+            }))
             .show(ui, |ui| {
-                ui.label(RichText::new("Saúde do PC").strong().size(28.0).color(TEXTO));
                 ui.label(
-                    RichText::new(
-                        "Segurança, integridade do sistema, memória e rede numa olhada só. A verificação só lê; nada é alterado.",
-                    )
-                    .size(13.0)
-                    .color(SUAVE),
+                    RichText::new(self.atual.titulo())
+                        .strong()
+                        .size(28.0)
+                        .color(TEXTO),
                 );
+                ui.label(RichText::new(self.atual.sub()).size(13.0).color(SUAVE));
                 ui.add_space(8.0);
 
-                let Some(r) = &self.relatorio else {
-                    ui.label(RichText::new("Verificando segurança, disco, memória e rede (até 1 minuto)...").size(14.0).color(TEXTO));
-                    ui.add(egui::ProgressBar::new(0.0).animate(true).desired_height(6.0).fill(AZUL));
+                if rodando {
+                    ui.label(
+                        RichText::new(self.atual.carregando())
+                            .size(14.0)
+                            .color(TEXTO),
+                    );
+                    ui.add(
+                        egui::ProgressBar::new(0.0)
+                            .animate(true)
+                            .desired_height(6.0)
+                            .fill(AZUL),
+                    );
+                    return;
+                }
+
+                // resultado da última ação, se houver
+                if let Some((ok, msg)) = &self.resultado_acao {
+                    ui.label(
+                        RichText::new(if *ok {
+                            format!("✔ Ação {msg}.")
+                        } else {
+                            format!("⚠ Ação {msg}.")
+                        })
+                        .strong()
+                        .size(13.0)
+                        .color(if *ok { VERDE } else { LARANJA }),
+                    );
+                    ui.add_space(2.0);
+                }
+
+                let Some(r) = self.tabela() else {
+                    ui.label(
+                        RichText::new("Não consegui ler os dados desta página.")
+                            .size(14.0)
+                            .color(LARANJA),
+                    );
                     return;
                 };
 
                 // msg de estado geral, como no Windows
-                let problemas = r.contar(Nivel::Atencao);
-                let avisos = r.contar(Nivel::Aviso);
-                let msg = if problemas > 0 || avisos > 0 {
-                    let mut partes = Vec::new();
-                    if problemas > 0 {
-                        partes.push(format!("{problemas} problema(s)"));
-                    }
-                    if avisos > 0 {
-                        partes.push(format!("{avisos} ponto(s) de atenção"));
-                    }
-                    (
-                        RichText::new(format!("{}. Clique em cada um para ver o que fazer.", partes.join(" e ")))
-                            .strong()
-                            .size(15.0)
-                            .color(if problemas > 0 { VERMELHO } else { LARANJA }),
-                        "Clique num item para ver a dica.",
-                    )
-                } else {
-                    (
-                        RichText::new("✔ Tudo em ordem neste PC.").strong().size(15.0).color(VERDE),
-                        "Tudo verificado; rode \"Verificar de novo\" quando quiser conferir de novo.",
-                    )
-                };
-                ui.label(msg.0);
+                let (texto, cor, apoio) = msg_geral(&r);
+                ui.label(RichText::new(texto).strong().size(15.0).color(cor));
                 ui.add_space(2.0);
                 let dica_selecionado = self.selecionado.as_deref().and_then(|id| r.primeiro(id));
                 ui.label(
                     RichText::new(match dica_selecionado {
                         Some(res) if !res.dica.is_empty() => format!("{}: {}", res.nome, res.dica),
-                        Some(res) => format!("{}: {} — sem dica; está em ordem.", res.nome, res.detalhe),
-                        None => msg.1.to_string(),
+                        Some(res) => format!("{}: {} — em ordem.", res.nome, res.detalhe),
+                        None => apoio,
                     })
                     .size(13.0)
                     .color(SUAVE),
                 );
-                ui.add_space(8.0);
+                ui.add_space(6.0);
+
+                // botões de ação da página (à direita)
+                let acao_em_andamento = self.rx_acao.is_some();
+                ui.horizontal(|ui| {
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| match self.atual {
+                            Pagina::Drivers => {
+                                let tem_firmware = self
+                                    .drivers
+                                    .as_ref()
+                                    .is_some_and(|d| !d.firmware.is_empty());
+                                if botao_azul(
+                                    ui,
+                                    "Atualizar firmware",
+                                    tem_firmware && !acao_em_andamento,
+                                ) {
+                                    self.executar(&["firmware"]);
+                                }
+                                if let Some(pkg) = self.pkg_selecionado() {
+                                    if botao_azul(
+                                        ui,
+                                        &format!("Instalar {pkg}"),
+                                        !acao_em_andamento,
+                                    ) {
+                                        self.executar(&["instalar", pkg.as_str()]);
+                                    }
+                                }
+                            }
+                            Pagina::Jogos => {
+                                if let Some(pkg) = self.pkg_selecionado() {
+                                    if botao_azul(
+                                        ui,
+                                        &format!("Instalar {pkg}"),
+                                        !acao_em_andamento,
+                                    ) {
+                                        self.executar(&["instalar", pkg.as_str()]);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        },
+                    );
+                });
 
                 // caixa de detalhes (log) quando aberta
                 if self.detalhes_aberto {
@@ -497,10 +892,20 @@ impl eframe::App for SaudeApp {
                         .stroke(Stroke::new(1.0, BORDA))
                         .inner_margin(Margin::symmetric(12, 10))
                         .show(ui, |ui| {
-                            egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.add(egui::Label::new(RichText::new(log_texto(r)).monospace().size(11.5).color(SUAVE)).wrap());
-                            });
+                            egui::ScrollArea::vertical()
+                                .max_height(160.0)
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(log_texto(&r))
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(SUAVE),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
                         });
                     ui.add_space(6.0);
                 }
@@ -513,66 +918,138 @@ impl eframe::App for SaudeApp {
                     .stroke(Stroke::new(1.0, BORDA))
                     .inner_margin(Margin::ZERO)
                     .show(ui, |ui| {
-                        egui::Frame::new().fill(CARTAO_2).inner_margin(Margin::symmetric(0, 6)).show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(largura - 2.0, 24.0));
-                            ui.horizontal(|ui| {
-                                let titulos = ["Item", "Situação", "Detalhe"];
-                                for (i, t) in titulos.iter().enumerate() {
-                                    ui.allocate_ui(Vec2::new(colunas[i], 20.0), |ui| {
-                                        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-                                            ui.label(RichText::new(*t).strong().size(12.0).color(SUAVE));
+                        egui::Frame::new()
+                            .fill(CARTAO_2)
+                            .inner_margin(Margin::symmetric(0, 6))
+                            .show(ui, |ui| {
+                                ui.set_min_size(Vec2::new(largura - 2.0, 24.0));
+                                ui.horizontal(|ui| {
+                                    let titulos = ["Item", "Situação", "Detalhe"];
+                                    for (i, t) in titulos.iter().enumerate() {
+                                        ui.allocate_ui(Vec2::new(colunas[i], 20.0), |ui| {
+                                            ui.with_layout(
+                                                egui::Layout::top_down_justified(
+                                                    egui::Align::Center,
+                                                ),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(*t)
+                                                            .strong()
+                                                            .size(12.0)
+                                                            .color(SUAVE),
+                                                    );
+                                                },
+                                            );
                                         });
-                                    });
-                                }
+                                    }
+                                });
                             });
-                        });
                         // linhas
-                        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            let linhas = linhas(r);
-                            for linha in linhas {
-                                match linha {
-                                    Linha::Categoria(nome) => {
-                                        let aberta = !self.colapsados.contains(&nome);
-                                        let (rect, resp) =
-                                            ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
-                                        ui.painter().rect_filled(rect, CornerRadius::ZERO, CARTAO_2);
-                                        ui.put(
-                                            Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.center().y), Vec2::new(14.0, 18.0)),
-                                            egui::Label::new(
-                                                RichText::new(if aberta { "▾" } else { "▸" }).size(11.0).color(SUAVE),
-                                            ),
-                                        );
-                                        ui.put(
-                                            Rect::from_min_size(Pos2::new(rect.left() + 30.0, rect.center().y), Vec2::new(rect.width() - 40.0, 18.0)),
-                                            egui::Label::new(RichText::new(&nome).strong().size(13.0).color(SUAVE)),
-                                        );
-                                        if resp.clicked() {
-                                            if aberta {
-                                                self.colapsados.insert(nome.clone());
-                                            } else {
-                                                self.colapsados.remove(&nome);
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false; 2])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                for linha in linhas(&r) {
+                                    match linha {
+                                        Linha::Categoria(nome) => {
+                                            let aberta = !self.colapsados.contains(&nome);
+                                            let (rect, resp) = ui.allocate_exact_size(
+                                                Vec2::new(ui.available_width(), 26.0),
+                                                Sense::click(),
+                                            );
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                CornerRadius::ZERO,
+                                                CARTAO_2,
+                                            );
+                                            ui.put(
+                                                Rect::from_min_size(
+                                                    Pos2::new(rect.left() + 12.0, rect.center().y),
+                                                    Vec2::new(14.0, 18.0),
+                                                ),
+                                                egui::Label::new(
+                                                    RichText::new(if aberta {
+                                                        "▾"
+                                                    } else {
+                                                        "▸"
+                                                    })
+                                                    .size(11.0)
+                                                    .color(SUAVE),
+                                                ),
+                                            );
+                                            ui.put(
+                                                Rect::from_min_size(
+                                                    Pos2::new(rect.left() + 30.0, rect.center().y),
+                                                    Vec2::new(rect.width() - 40.0, 18.0),
+                                                ),
+                                                egui::Label::new(
+                                                    RichText::new(&nome)
+                                                        .strong()
+                                                        .size(13.0)
+                                                        .color(SUAVE),
+                                                ),
+                                            );
+                                            if resp.clicked() {
+                                                if aberta {
+                                                    self.colapsados.insert(nome.clone());
+                                                } else {
+                                                    self.colapsados.remove(&nome);
+                                                }
+                                            }
+                                        }
+                                        Linha::Item(id) => {
+                                            let Some(res) = r.primeiro(&id) else { continue };
+                                            if self.colapsados.contains(&res.categoria) {
+                                                continue;
+                                            }
+                                            let selecionado =
+                                                self.selecionado.as_deref() == Some(id.as_str());
+                                            let (rotulo, cor_sit) = situacao(res.nivel);
+                                            let fundo =
+                                                if selecionado { AZUL_ESCURO } else { CARTAO };
+                                            let cores = [
+                                                TEXTO,
+                                                cor_sit,
+                                                if selecionado { TEXTO } else { SUAVE },
+                                            ];
+                                            if linha_tabela(
+                                                ui,
+                                                colunas,
+                                                30.0,
+                                                fundo,
+                                                [&res.nome, rotulo, &res.detalhe],
+                                                cores,
+                                            ) {
+                                                self.selecionado = Some(id.clone());
                                             }
                                         }
                                     }
-                                    Linha::Item(id) => {
-                                        let Some(res) = r.primeiro(&id) else { continue };
-                                        if self.colapsados.contains(&res.categoria) {
-                                            continue;
-                                        }
-                                        let selecionado = self.selecionado.as_deref() == Some(id.as_str());
-                                        let (rotulo, cor_sit) = situacao(res.nivel);
-                                        let fundo = if selecionado { AZUL_ESCURO } else { CARTAO };
-                                        let cores = [TEXTO, cor_sit, if selecionado { TEXTO } else { SUAVE }];
-                                        if linha_tabela(ui, colunas, 30.0, fundo, [&res.nome, rotulo, &res.detalhe], cores) {
-                                            self.selecionado = Some(id.clone());
-                                        }
-                                    }
                                 }
-                            }
-                            ui.add_space(4.0);
-                        });
+                                ui.add_space(4.0);
+                            });
                     });
             });
+    }
+}
+
+impl Janela {
+    /// O pacote instalável do item selecionado, se a página e o item têm ação (drv:/jg:).
+    fn pkg_selecionado(&self) -> Option<String> {
+        let id = self.selecionado.as_deref()?;
+        match self.atual {
+            Pagina::Drivers => {
+                let modelo = id.strip_prefix("drv:")?;
+                let d = self.drivers.as_ref()?;
+                let dd = d.dispositivos.iter().find(|dd| dd.modelo == modelo)?;
+                (!dd.instalado).then(|| dd.pacote.clone())
+            }
+            Pagina::Jogos => {
+                let nome = id.strip_prefix("jg:")?;
+                let j = self.jogos.as_ref()?;
+                let c: &EstadoComponente = j.componentes.iter().find(|c| c.nome == nome)?;
+                (!c.instalado).then(|| c.pacote.to_string())
+            }
+            _ => None,
+        }
     }
 }

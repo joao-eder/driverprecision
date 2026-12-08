@@ -1,12 +1,12 @@
 //! DriverPrecision para Linux.
 //!
-//! Sem argumentos abre a janela (se compilada com `gui`); `saude` imprime a Saúde na linha de
-//! comando e é o que o CI roda. Mesmo `SaudeLinux` nos dois casos.
+//! Sem argumentos abre a janela (se compilada com `gui`); `saude`, `drivers`, `jogos` e `otimiza`
+//! imprimem a página na linha de comando — é o que o CI roda. GUI e CLI usam os mesmos coletores.
 
 use std::process::ExitCode;
 
 use dp_core::Nivel;
-use dp_platform::linux::SaudeLinux;
+use dp_platform::linux::{DriversLinux, JogosLinux, OtimizacaoLinux, SaudeLinux};
 use dp_platform::FonteReal;
 
 #[cfg(feature = "gui")]
@@ -19,14 +19,14 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None => janela(),
         Some("gui") => janela(),
-        Some("saude") => saude(&args[1..]),
+        Some(qual @ ("saude" | "drivers" | "jogos" | "otimiza")) => pagina(qual, &args[1..]),
         Some("--version") | Some("-V") => {
             println!("DriverPrecision {VERSAO}");
             ExitCode::SUCCESS
         }
         _ => {
             eprintln!(
-                "DriverPrecision {VERSAO} (Linux)\n\nUso: driverprecision            abre a janela\n      driverprecision saude [--json]\n      driverprecision --version"
+                "DriverPrecision {VERSAO} (Linux)\n\nUso: driverprecision            abre a janela\n      driverprecision saude | drivers | jogos | otimiza [--json]\n      driverprecision --version"
             );
             ExitCode::from(2)
         }
@@ -50,8 +50,17 @@ fn janela() -> ExitCode {
     ExitCode::from(2)
 }
 
-fn saude(args: &[String]) -> ExitCode {
-    let relatorio = SaudeLinux::nova(FonteReal).relatorio();
+fn pagina(comando: &str, args: &[String]) -> ExitCode {
+    let (titulo, relatorio) = match comando {
+        "saude" => ("Saúde do PC", SaudeLinux::nova(FonteReal).relatorio()),
+        "drivers" => (
+            "Drivers e firmware",
+            DriversLinux::nova(FonteReal).relatorio(),
+        ),
+        "jogos" => ("Jogos", JogosLinux::nova(FonteReal).relatorio()),
+        "otimiza" => ("Otimização", OtimizacaoLinux::nova(FonteReal).relatorio()),
+        _ => unreachable!("o despacho só aceita os quatro comandos"),
+    };
     if args.iter().any(|a| a == "--json") {
         println!(
             "{}",
@@ -59,9 +68,9 @@ fn saude(args: &[String]) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    println!("DriverPrecision {VERSAO} — Saúde do PC (somente leitura)\n");
+    println!("DriverPrecision {VERSAO} — {titulo} (somente leitura)\n");
     for r in &relatorio.resultados {
-        println!("[{:>2}] {:<28} {}", r.nivel.simbolo(), r.nome, r.detalhe);
+        println!("[{:>2}] {:<32} {}", r.nivel.simbolo(), r.nome, r.detalhe);
         if !r.dica.is_empty() {
             println!("      → {}", r.dica);
         }
