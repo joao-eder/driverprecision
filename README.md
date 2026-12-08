@@ -16,6 +16,21 @@
 
 <img width="100%" alt="Tela de Drivers do DriverPrecision" src="docs/janela.png" />
 
+## Download
+
+| Plataforma | Onde |
+|---|---|
+| **Windows 10/11** | release mais recente ([v1.6.1](https://github.com/joao-eder/driverprecision/releases/latest)): `DriverPrecision.exe` |
+| **Linux (Ubuntu 24.04+)** | release [linux-v0.2.0](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.0): `driverprecision_0.2.0-1_amd64.deb` |
+
+```bash
+# Linux: baixe da release linux-vX.Y.Z e instale
+wget https://github.com/joao-eder/driverprecision/releases/download/linux-v0.2.0/driverprecision_0.2.0-1_amd64.deb
+sudo apt install ./driverprecision_0.2.0-1_amd64.deb
+```
+
+A versão Linux é uma **reescrita em Rust** com a mesma interface: Saúde do PC, Drivers e firmware, Jogos e Otimização. A verificação é livre; ações (instalar, atualizar firmware) pedem a sua senha via pkexec e podem ser desfeitas. Documentação técnica em [`linux/README.md`](linux/README.md).
+
 Programa para **Windows 10 e 11** que encontra e instala o **driver correto de cada peça** do computador, deixa o PC **pronto para jogar** e aplica **otimizações que sempre podem ser desfeitas**:
 
 - **Drivers** do fabricante da peça (Intel, AMD, NVIDIA, Realtek...) ou do fabricante do PC (Lenovo, Dell, HP)
