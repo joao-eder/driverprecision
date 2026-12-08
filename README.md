@@ -51,6 +51,8 @@ Sem telemetria e sem servidores próprios. Quando você verifica, o que sai da m
 
 ## Roadmap
 
+**Em andamento:** a versão Linux em Rust começou em [`linux/`](linux/README.md) — Saúde do PC somente leitura por linha de comando, com testes e CI próprios.
+
 - **Rust nas três plataformas (Windows, Linux, macOS).** A próxima versão do DriverPrecision será escrita em Rust, começando pelo **Linux (Ubuntu 24.04, `.deb`)** — Saúde do PC e Otimização —, depois Windows (substituindo esta versão em Python) e macOS. Arquitetura: um *core* de domínio sem chamada de sistema (modelo de ajuste, backup transacional, regras de escolha), um *platform* por OS atrás de uma trait, a ação privilegiada num binário separado (polkit/`pkexec` no Linux) e a UI em `egui` como função do estado — descartável se um dia entrar Tauri (mobile ou painel remoto). Os testes de integridade desta versão são a especificação do *core*.
 
 ---
