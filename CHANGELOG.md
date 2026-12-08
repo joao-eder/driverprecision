@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Adicionado
+- **Versão para Linux em Rust** (pasta `linux/`), começo da reescrita: **Saúde do PC somente leitura** por linha de comando (`driverprecision saude`), com 12 verificações — kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, cache de pacotes. Sem interface ainda; sem nada que precise de root. CI próprio (`Rust (Linux)`): fmt, clippy, testes e a Saúde rodando no próprio runner.
+
 ## [1.6.1] - 2026-12-07
 
 Versão de correções de segurança e integridade, resultado de uma auditoria do código. Sem tela nova; o que mudou é o que acontece quando algo dá errado.

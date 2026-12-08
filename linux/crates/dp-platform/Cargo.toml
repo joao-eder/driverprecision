@@ -1,0 +1,14 @@
+[package]
+name = "dp-platform"
+description = "O que cada sistema operacional precisa implementar para o DriverPrecision (Linux primeiro)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dp-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+libc = { workspace = true }
