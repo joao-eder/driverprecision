@@ -1,0 +1,116 @@
+name: Release (Linux)
+
+# Publica o .deb do DriverPrecision Linux numa release própria ("linux-vX.Y.Z"),
+# separada da release do Windows (que segue o VERSION do programa Python).
+#
+# Mesma disciplina da Release principal: só publica um commit em que o CI "Rust (Linux)"
+# terminou com sucesso; se a release da versão já existe, não publica de novo.
+# Enviar a tag linux-vX.Y.Z na mão também funciona.
+on:
+  push:
+    tags: ["linux-v*.*.*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-linux
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+# Actions fixadas por commit (a tag é móvel, o hash não). Mesmos hashes da Release principal.
+#   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+jobs:
+  deb:
+    name: Compila e publica o .deb
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Libs de desenvolvimento da janela
+        run: sudo apt-get update -q && sudo apt-get install -y -q pkg-config libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-dev libfontconfig1-dev
+
+      - name: Versão a publicar
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          tag="linux-v$versao"
+          publicar=sim
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            publicar=nao
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "$tag" != "${{ github.ref_name }}" ]; then
+            echo "Tag ${{ github.ref_name }} difere da versão do Cargo.toml ($versao)" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publicar=$publicar" >> "$GITHUB_OUTPUT"
+          echo "Cargo.toml $versao -> release $tag: publicar=$publicar"
+
+      - name: "Portão: Rust (Linux) aprovado neste commit"
+        if: steps.v.outputs.publicar == 'sim'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          aprovado=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --commit "${{ github.sha }}" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0')
+          if [ "$aprovado" != "true" ]; then
+            echo "Rust (Linux) não terminou com sucesso no commit ${{ github.sha }}: nada é publicado" >&2
+            exit 1
+          fi
+          echo "Rust (Linux): aprovado em ${{ github.sha }}"
+
+      - name: Testes
+        if: steps.v.outputs.publicar == 'sim'
+        run: cargo test
+
+      - name: Compilar (release, com a janela)
+        if: steps.v.outputs.publicar == 'sim'
+        run: cargo build --release
+
+      - name: Montar o .deb
+        if: steps.v.outputs.publicar == 'sim'
+        run: |
+          ./pacote.sh
+          dpkg-deb -I target/debian/*.deb
+          sha256sum target/debian/*.deb | sed 's|target/debian/||' > target/debian/SHA256SUMS.txt
+          cat target/debian/SHA256SUMS.txt
+
+      - name: Notas da versão
+        if: steps.v.outputs.publicar == 'sim'
+        run: |
+          versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          cat > notas.md <<NOTAS
+          ## DriverPrecision para Linux — prévia $versao
+
+          Reescrita em Rust com a mesma identidade visual do app do Windows. Fase atual: **Saúde do PC, somente leitura** — nada aqui pede senha ou altera o sistema.
+
+          ### Instalação (Ubuntu 24.04 ou derivado)
+
+          \`\`\`bash
+          sudo apt install ./driverprecision_${versao}-1_amd64.deb
+          \`\`\`
+
+          O app entra no menu como **DriverPrecision** (ou rode \`driverprecision\`; \`driverprecision saude --json\` na linha de comando).
+
+          ### O que é verificado (15 itens)
+
+          kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, firmware (LVFS), driver proprietário recomendado, componentes de jogos (Vulkan, GameMode, MangoHud, GameScope, Wine, Steam) e cache de pacotes.
+
+          > Compilado por este workflow, só depois de o CI "Rust (Linux)" passar neste mesmo commit.
+          NOTAS
+
+      - name: Publicar release
+        if: steps.v.outputs.publicar == 'sim'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.v.outputs.tag }}"
+          gh release create "$tag" target/debian/driverprecision_*_amd64.deb target/debian/SHA256SUMS.txt \
+            --target "${{ github.sha }}" --title "DriverPrecision $tag (Linux, prévia)" \
+            --notes-file notas.md --prerelease

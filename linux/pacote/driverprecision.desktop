@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DriverPrecision
+GenericName=Saúde do PC
+Comment=Saúde e componentes do sistema em uma olhada só (somente leitura)
+Exec=driverprecision
+Icon=driverprecision
+Terminal=false
+Categories=System;Utility;
+Keywords=driver;saúde;saude;firmware;jogos;otimização;otimizacao;ubuntu;
+StartupWMClass=driverprecision

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Monta o .deb do DriverPrecision Linux sem ferramentas de build Debian (só dpkg-deb).
+# Uso: ./pacote.sh [caminho-do-binário]  — o binário já tem que estar compilado em release.
+# A versão vem do Cargo.toml (cargo metadata), então nunca diverge do código.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+RAIZ="$(pwd)"
+BINARIO="${1:-$RAIZ/target/release/driverprecision}"
+[ -x "$BINARIO" ] || { echo "binário não encontrado: $BINARIO (rode cargo build --release antes)" >&2; exit 1; }
+
+VERSAO=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+ESTAGIO=$(mktemp -d)
+trap 'rm -rf "$ESTAGIO"' EXIT
+
+# ---------------------------------------------------------------- árvore do pacote
+install -Dm755 "$BINARIO" "$ESTAGIO/usr/bin/driverprecision"
+install -Dm644 pacote/driverprecision.desktop "$ESTAGIO/usr/share/applications/driverprecision.desktop"
+install -Dm644 ../assets/logo_44.png "$ESTAGIO/usr/share/icons/hicolor/64x64/apps/driverprecision.png"
+install -Dm644 ../assets/logo.png "$ESTAGIO/usr/share/icons/hicolor/256x256/apps/driverprecision.png"
+install -Dm644 ../README.md "$ESTAGIO/usr/share/doc/driverprecision/README.md"
+install -Dm644 ../LICENSE "$ESTAGIO/usr/share/doc/driverprecision/copyright"
+
+# ---------------------------------------------------------------- DEBIAN/control
+mkdir "$ESTAGIO/DEBIAN"
+cat > "$ESTAGIO/DEBIAN/control" <<CABECA
+Package: driverprecision
+Version: $VERSAO-1
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: joao-eder <joao70eder@gmail.com>
+Depends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1
+Suggests: smartmontools, fwupd
+Homepage: https://github.com/joao-eder/driverprecision
+Description: DriverPrecision — Seu PC em dia (Linux)
+ Saúde do PC em uma olhada só: kernel e reinício pendente, atualizações de
+ segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco,
+ TRIM do SSD, memória, bateria, firmware (LVFS), drivers proprietários e
+ componentes de jogos. A verificação é somente leitura: nada é alterado.
+CABECA
+
+# ---------------------------------------------------------------- DEBIAN/conffiles? não há. md5sums:
+cd "$ESTAGIO"
+find . -type f ! -path "./DEBIAN/*" -exec md5sum {} + | sed 's|\./||' > DEBIAN/md5sums
+chmod 644 DEBIAN/md5sums DEBIAN/control
+
+SAIDA="$(cd "$RAIZ" && mkdir -p target/debian && cd target/debian && pwd)"
+dpkg-deb --build --root-owner-group "$ESTAGIO" "$SAIDA/driverprecision_${VERSAO}-1_amd64.deb"
+echo "ok: $SAIDA/driverprecision_${VERSAO}-1_amd64.deb"

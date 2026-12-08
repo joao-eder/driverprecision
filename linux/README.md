@@ -13,6 +13,19 @@ cargo run -- saude --json      # o relatório em JSON
 cargo test                     # 26 testes: regras, parsers e cada verificação com uma fonte falsa
 ```
 
+### Pacote `.deb`
+
+```bash
+cargo build --release
+./pacote.sh                                  # gera target/debian/driverprecision_X.Y.Z-1_amd64.deb
+sudo apt install ./target/debian/*.deb       # instala; o app entra no menu como "DriverPrecision"
+```
+
+O pacote leva o binário, o atalho de menu (`.desktop`) e os ícones para `/usr/share`; a versão vem
+do `Cargo.toml`, então nunca diverge do código. O CI ("Rust (Linux)") monta o `.deb` a cada mudança
+para garantir que o empacotamento não quebra, e o workflow **Release (Linux)** publica o pacote na
+release `linux-vX.Y.Z` do GitHub quando a versão do `Cargo.toml` ainda não tem release.
+
 ## Layout
 
 | Crate | O que é | O que não faz |
