@@ -1,0 +1,37 @@
+# Só configuração de ferramentas (o programa não é empacotado pelo pip; o .exe sai com PyInstaller).
+
+[tool.mypy]
+# Os stubs de winreg/ctypes.windll só existem sob Windows: analisar como win32 mesmo rodando em outro sistema.
+platform = "win32"
+python_version = "3.10"
+check_untyped_defs = true
+ignore_missing_imports = true
+files = [
+    "driverprecision.py", "driverprecision_gui.py", "driverprecision_abas.py", "driverprecision_jogos.py",
+    "driverprecision_otimiza.py", "driverprecision_saude.py", "driverprecision_tema.py",
+]
+
+[tool.bandit]
+exclude_dirs = ["tests", "DriverPrecision_saida", "build", "dist"]
+skips = [
+    "B104",  # "0.0.0.0" aqui é valor de registro/IP comparado, não bind de rede
+    "B404",  # o programa existe para chamar ferramentas do Windows
+    "B405",  # o XML passa por _xml_seguro (sem DTD, com limite de tamanho)
+    "B603",  # todos os subprocess são argv sem shell, com executável confinado (ver _argv_seguro/_run)
+    "B606",  # idem
+]
+
+[tool.coverage.run]
+source = ["driverprecision", "driverprecision_gui", "driverprecision_abas", "driverprecision_jogos", "driverprecision_otimiza", "driverprecision_saude", "driverprecision_tema"]
+branch = true
+# a interface (Tk) só importa no Windows
+disable_warnings = ["module-not-imported"]
+
+[tool.coverage.report]
+# a interface (Tk) e os caminhos de Windows não rodam no Linux: o piso é baixo de propósito, só pega regressão
+fail_under = 40
+show_missing = true
+skip_covered = false
+
+[tool.coverage.html]
+directory = "htmlcov"

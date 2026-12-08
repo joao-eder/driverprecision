@@ -2,10 +2,17 @@ name: Release
 
 # Publica uma release sozinho: quando o main recebe um VERSION que ainda não tem release,
 # compila o .exe, cria a tag vX.Y.Z nesse commit e publica. Enviar uma tag na mão também funciona.
+#
+# Só publica um commit que passou no CI e na Integração (Windows real) neste mesmo commit:
+# o workflow dispara quando a Integração termina e confere, pela API, a conclusão dos dois workflows.
 on:
-  push:
+  workflow_run:
+    workflows: ["Integração (Windows real)"]
+    types: [completed]
     branches: [main]
+  push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
 
 concurrency:
   group: release
@@ -13,14 +20,24 @@ concurrency:
 
 permissions:
   contents: write
+  actions: read
+
+# Actions fixadas por commit (a tag é móvel, o hash não). Para atualizar, troque o hash e o comentário.
+#   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/setup-python v7     6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
 
 jobs:
   build:
+    # integração que falhou, cancelada ou pulada não publica nada
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # no gatilho workflow_run o commit testado é o da integração, não o último do main
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -29,6 +46,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           $v = (python -X utf8 driverprecision.py --version).Split(' ')[-1]
           $tag = "v$v"
@@ -38,17 +56,33 @@ jobs:
           $global:LASTEXITCODE = 0
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "publicar=$publicar" >> $env:GITHUB_OUTPUT
-          Write-Host "VERSION $v -> release $tag : publicar=$publicar"
+          "sha=$env:SHA" >> $env:GITHUB_OUTPUT
+          Write-Host "VERSION $v -> release $tag ($env:SHA): publicar=$publicar"
+
+      - name: "Portão: CI e Integração aprovados neste commit"
+        if: steps.v.outputs.publicar == 'sim'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          foreach ($wf in "ci.yml", "integracao.yml") {
+            $aprovado = gh run list --repo "${{ github.repository }}" --workflow $wf --commit $env:SHA --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0'
+            if ($LASTEXITCODE -ne 0 -or "$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit $env:SHA: nada é publicado" }
+            Write-Host "$wf: aprovado em $env:SHA"
+          }
 
       - name: Testes
         if: steps.v.outputs.publicar == 'sim'
         run: python -X utf8 -m unittest discover -s tests -v
 
+      - name: Ferramentas (PyInstaller, conferido por hash)
+        if: steps.v.outputs.publicar == 'sim'
+        run: python -m pip install --require-hashes -r requirements-build.txt
+
       - name: Gerar DriverPrecision.exe
         if: steps.v.outputs.publicar == 'sim'
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install pyinstaller==6.11.1
           pyinstaller --onefile --noconsole --uac-admin --name DriverPrecision --icon assets/icone.ico --add-data "assets;assets" --hidden-import driverprecision_gui --hidden-import driverprecision_abas --hidden-import driverprecision_jogos --hidden-import driverprecision_otimiza --hidden-import driverprecision_tema --hidden-import driverprecision_saude driverprecision.py
 
       - name: Montar pacotes
@@ -56,10 +90,15 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ steps.v.outputs.tag }}"
-          New-Item -ItemType Directory -Force out, "src\DriverPrecision-$tag" | Out-Null
+          $src = "src\DriverPrecision-$tag"
+          New-Item -ItemType Directory -Force out, $src | Out-Null
           Copy-Item dist\DriverPrecision.exe out\
-          Copy-Item driverprecision*.py, executar.bat, README.md, LICENSE, CHANGELOG.md "src\DriverPrecision-$tag\"
-          Copy-Item assets "src\DriverPrecision-$tag\assets" -Recurse
+          # o código-fonte vai completo: programa, testes, documentação e a configuração das ferramentas de qualidade
+          Copy-Item driverprecision*.py, executar.bat, README.md, LICENSE, CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, pyproject.toml, ruff.toml, requirements-build.txt, requirements-dev.txt $src
+          Copy-Item assets "$src\assets" -Recurse
+          Copy-Item docs "$src\docs" -Recurse
+          Copy-Item tests "$src\tests" -Recurse
+          Get-ChildItem $src -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
           Compress-Archive -Path "src\DriverPrecision-$tag" -DestinationPath "out\DriverPrecision-$tag.zip"
           Get-ChildItem out -File | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
@@ -78,10 +117,10 @@ jobs:
           ## Download
 
           - **DriverPrecision.exe** — para qualquer pessoa: dois cliques, aceite o aviso do Windows e clique em *Verificar agora*. Não precisa de Python.
-          - **DriverPrecision-${{ steps.v.outputs.tag }}.zip** — código-fonte (Python 3.10+).
+          - **DriverPrecision-${{ steps.v.outputs.tag }}.zip** — código-fonte completo (Python 3.10+): programa, testes e documentação.
           - **SHA256SUMS.txt** — confira com ``Get-FileHash .\DriverPrecision.exe``.
 
-          > O .exe não tem assinatura de código: o SmartScreen pode avisar "editor desconhecido". Clique em *Mais informações → Executar assim mesmo*. Ele é compilado por este workflow a partir do código desta tag.
+          > O .exe não tem assinatura de código: o SmartScreen pode avisar "editor desconhecido". Clique em *Mais informações → Executar assim mesmo*. Ele é compilado por este workflow, só depois de o CI e a integração em Windows real passarem neste mesmo commit.
 
           $notas
           "@ | Set-Content -Encoding utf8 notas.md
@@ -90,4 +129,4 @@ jobs:
         if: steps.v.outputs.publicar == 'sim'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ steps.v.outputs.tag }}" out/* --target "${{ github.sha }}" --title "DriverPrecision ${{ steps.v.outputs.tag }}" --notes-file notas.md
+        run: gh release create "${{ steps.v.outputs.tag }}" out/* --target "${{ steps.v.outputs.sha }}" --title "DriverPrecision ${{ steps.v.outputs.tag }}" --notes-file notas.md

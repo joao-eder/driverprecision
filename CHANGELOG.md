@@ -2,6 +2,33 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+## [1.6.1] - 2026-12-07
+
+Versão de correções de segurança e integridade, resultado de uma auditoria do código. Sem tela nova; o que mudou é o que acontece quando algo dá errado.
+
+### Corrigido
+- **Backup da Otimização e do Escritório é transacional.** O valor original de cada chave vai para o disco de uma vez, antes da primeira alteração. Se um ajuste falhar no meio, o programa devolve na hora o que já tinha mudado; se a volta também falhar, o backup fica guardado para o botão **Desfazer**. Arquivo de backup corrompido, que antes era lido como "vazio" (e o original se perdia), agora é tratado como erro e preservado. Gravação do backup, do cache, do resultado da verificação e do relatório é atômica (sem arquivo pela metade).
+- **Uma operação por vez.** Instalar drivers, aplicar ajustes e rodar reparos não rodam mais em paralelo: a segunda tela a pedir recebe "há uma operação em andamento" em vez de gravar por cima da primeira. Fechar a janela com trabalho em andamento pergunta antes.
+- **Falha de comando é falha.** Ajustes que dependem de `powercfg`, `bcdedit`, PowerShell e do registro só aparecem como aplicados se **todas** as etapas tiveram sucesso (antes o código de saída de várias delas era ignorado). Reparos da Saúde do PC seguem a mesma regra: a redefinição de rede exige os dois comandos, e o `sfc` que encontra arquivos corrompidos e não consegue corrigi-los é reportado como falha, com a orientação de rodar o reparo de imagem.
+- **Nenhum comando por shell.** As linhas de extração e instalação do descritor Lenovo viram uma lista de argumentos passada direto ao executável, sem `cmd.exe`. São recusados `& | < > ^`, outras variáveis de ambiente além de `%PACKAGEPATH%`, executáveis fora do pacote e executáveis dentro do pacote sem assinatura Authenticode válida; `msiexec`, `pnputil` e `shutdown` só a partir da pasta do Windows. Componentes de jogos seguem a mesma regra, e os pacotes `.zip` deles são extraídos com conferência de caminho (nada sai da pasta de destino, sem links, com limite de tamanho).
+- **Rede mais restrita.** Só HTTPS (redirecionamento para HTTP é recusado, URLs com credencial ou sem host também); o nome do arquivo baixado nunca contém caminho (nada escapa da pasta de destino); links da NVIDIA e da AMD são conferidos pelo nome do host (a conferência antiga aceitava domínios como `evil-amd.com`); XML dos catálogos com DTD/entidades ou acima do tamanho esperado é recusado. Um `404` não é mais tentado três vezes, e um `404` depois de um erro de rede não é engolido.
+- **Pacotes AMD sem download direto** não interrompem mais a verificação.
+- **Catálogo Lenovo:** os descritores são baixados em paralelo; um erro na correção da concorrência fazia a fonte da Lenovo quebrar no Windows real (`cannot unpack non-iterable function object`). Corrigido e coberto por teste com catálogo e descritor de exemplo.
+- **Hibernação em PC sem suporte (VM, alguns firmwares):** o ajuste aparecia como disponível, aplicava e o Desfazer falhava — o Windows liga o registro, mas `powercfg` não consegue religar a hibernação. Agora, ao aplicar, o programa tenta religar primeiro (no-op numa máquina sã) e, se o Windows recusa, **nada é aplicado** e o ajuste passa a "Não se aplica"; na tela, `powercfg /a` serve de aviso. Erros de `powercfg`/`bcdedit` mostram a mensagem do Windows (vinham no stderr e eram descartados: "código 1" sem explicação).
+- O texto de erro mostrado na tela é sempre a mensagem do erro, sem depender de um logger global compartilhado entre telas.
+
+### Adicionado
+- `tests/test_integridade.py`: 38 testes dos contratos acima; `tests/test_otimiza_jogos.py` cobre a sonda de hibernação (backup transacional, exclusividade, download confinado, HTTPS e domínios, comandos sem shell, extração de `.zip`). A suíte roda também no Linux (`tests/winreg_falso.py`) e é a especificação para a reescrita em Rust.
+- CI: etapa de qualidade no Linux (formato e lint com Ruff, tipos com mypy, Bandit, `pip-audit`, cobertura com piso de 40%) além dos testes no Windows; actions fixadas por commit; dependências de build e de qualidade fixadas com hash (`requirements-build.txt`, `requirements-dev.txt`).
+- Release só é publicada depois que o CI e a Integração (Windows real) passam **no mesmo commit**; o `.zip` do código-fonte vai completo (programa, testes, documentação e configuração das ferramentas).
+- Documentação: [SECURITY.md](SECURITY.md) descreve o que sai da máquina para onde (Hardware IDs para a Microsoft, modelo para Lenovo/HP, produto para a NVIDIA), como os comandos são executados e as limitações; roadmap da versão em Rust, começando pelo Linux.
+
+### Alterado
+- Pacote Lenovo que depende de helper não assinado dentro do pacote é recusado, com explicação na tela (antes era executado).
+- A verificação para de vez se o PowerShell falha, em vez de seguir com resultado incompleto.
+
 ## [1.6.0] - 2026-11-23
 
 ### Adicionado

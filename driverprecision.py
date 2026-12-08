@@ -17,11 +17,14 @@ Uso:
   python driverprecision.py baixar ID [ID ...]   # baixa e valida hash/assinatura (não instala)
   python driverprecision.py instalar ID [ID ...] # instala (admin, confirmação, ponto de restauração)
 """
+
 from __future__ import annotations
 
 import argparse
 import base64
 import concurrent.futures as cf
+import contextlib
+import contextvars
 import datetime as dt
 import fnmatch
 import hashlib
@@ -32,6 +35,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -39,7 +44,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DriverPrecision/" + VERSION
 BASE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DriverPrecision"
 CACHE = BASE / "cache"
@@ -48,24 +53,75 @@ STATE = OUT / "ultimo_scan.json"
 SYS32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
 # Barramentos físicos (dispositivos reais). Software/ROOT só entra se estiver com erro.
-PHYS_BUS = {"PCI", "USB", "HDAUDIO", "INTELAUDIO", "ACPI", "HID", "SD", "UEFI", "BTH", "USBPRINT", "WSDPRINT",
-            "BTHLE", "BTHLEDEVICE", "BTHHFENUM",
-            "BTHENUM", "DISPLAY", "SCSI", "NVME", "USBSTOR", "MEDIA"}
+PHYS_BUS = {
+    "PCI",
+    "USB",
+    "HDAUDIO",
+    "INTELAUDIO",
+    "ACPI",
+    "HID",
+    "SD",
+    "UEFI",
+    "BTH",
+    "USBPRINT",
+    "WSDPRINT",
+    "BTHLE",
+    "BTHLEDEVICE",
+    "BTHHFENUM",
+    "BTHENUM",
+    "DISPLAY",
+    "SCSI",
+    "NVME",
+    "USBSTOR",
+    "MEDIA",
+}
 # Classes onde um driver genérico (inbox) significa perda de função/desempenho.
-CLASSES_CRITICAS = {"DISPLAY", "NET", "MEDIA", "BLUETOOTH", "CAMERA", "IMAGE", "BIOMETRIC",
-                    "SMARTCARDREADER", "SDHOST", "SENSOR", "MTD", "SCSIADAPTER"}
+CLASSES_CRITICAS = {
+    "DISPLAY",
+    "NET",
+    "MEDIA",
+    "BLUETOOTH",
+    "CAMERA",
+    "IMAGE",
+    "BIOMETRIC",
+    "SMARTCARDREADER",
+    "SDHOST",
+    "SENSOR",
+    "MTD",
+    "SCSIADAPTER",
+}
 # Classes de hardware padronizadas: o driver de classe do Windows É o driver correto
 # (o fabricante não publica outro). Verificado nos Hardware IDs e Compatible IDs.
-CLASS_DRIVER_OK = [re.compile(p, re.I) for p in (
-    r"^USB\\CLASS_", r"^USB\\COMPOSITE", r"^USB\\ROOT_HUB", r"^HID\\", r"^HID_DEVICE",
-    r"^PCI\\CC_06", r"^PCI\\CC_0C03", r"^PCI\\CC_0108", r"^PCI\\CC_0106", r"^PCI\\CC_0500",
-    r"^ACPI\\(VEN_)?PNP", r"^ACPI\\(VEN_)?ACPI", r"^\*PNP", r"^ACPI\\(VEN_MSFT|MSFT)",
-    r"^ACPI\\(FIXEDBUTTON|THERMALZONE|GENUINEINTEL|AUTHENTICAMD)", r"^ACPI\\VEN_(GENUINEINTEL|AUTHENTICAMD)",
-    r"^SCSI\\DISK", r"^USBSTOR\\", r"^DISPLAY\\", r"^MONITOR\\")]
+CLASS_DRIVER_OK = [
+    re.compile(p, re.I)
+    for p in (
+        r"^USB\\CLASS_",
+        r"^USB\\COMPOSITE",
+        r"^USB\\ROOT_HUB",
+        r"^HID\\",
+        r"^HID_DEVICE",
+        r"^PCI\\CC_06",
+        r"^PCI\\CC_0C03",
+        r"^PCI\\CC_0108",
+        r"^PCI\\CC_0106",
+        r"^PCI\\CC_0500",
+        r"^ACPI\\(VEN_)?PNP",
+        r"^ACPI\\(VEN_)?ACPI",
+        r"^\*PNP",
+        r"^ACPI\\(VEN_MSFT|MSFT)",
+        r"^ACPI\\(FIXEDBUTTON|THERMALZONE|GENUINEINTEL|AUTHENTICAMD)",
+        r"^ACPI\\VEN_(GENUINEINTEL|AUTHENTICAMD)",
+        r"^SCSI\\DISK",
+        r"^USBSTOR\\",
+        r"^DISPLAY\\",
+        r"^MONITOR\\",
+    )
+]
 
 
 def driver_de_classe(d: dict) -> bool:
     return any(p.match(i) for i in d["hwids"] + d["compat"] for p in CLASS_DRIVER_OK)
+
 
 PRIORIDADE = {"OEM": 0, "NV": 1, "AMD": 1, "WU": 1, "CAT": 2}
 
@@ -73,20 +129,152 @@ PRIORIDADE = {"OEM": 0, "NV": 1, "AMD": 1, "WU": 1, "CAT": 2}
 
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # sem janelas piscando na interface gráfica
-_LOG_FN = None
+_LOG_FN = contextvars.ContextVar("driverprecision_logger", default=None)
+TRABALHO_SISTEMA = threading.RLock()  # uma alteração no sistema por vez (instalação, reparo, ajuste)
+
+
+class OperacaoEmAndamento(RuntimeError):
+    """Outra instalação/reparo/ajuste está rodando neste processo; espere acabar para não misturar backups."""
+
+
+@contextlib.contextmanager
+def trabalho_exclusivo():
+    """Serializa mutações do sistema entre as abas. Na mesma thread é reentrante (lotes já dentro do trava)."""
+    if not TRABALHO_SISTEMA.acquire(blocking=False):
+        raise OperacaoEmAndamento("outra instalação, reparo ou ajuste já está em andamento; espere terminar")
+    try:
+        yield
+    finally:
+        TRABALHO_SISTEMA.release()
+
+
+def trabalho_em_curso() -> bool:
+    """True enquanto alguma thread altera o sistema (instalação, reparo, ajuste)."""
+    if TRABALHO_SISTEMA.acquire(blocking=False):
+        TRABALHO_SISTEMA.release()
+        return False
+    return True
+
+
+_TRABALHOS: set[int] = set()
+_TRABALHOS_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def trabalho_gui():
+    """Marca a thread de trabalho da interface como ativa; o fechamento da janela consulta antes de sair."""
+    with _TRABALHOS_LOCK:
+        _TRABALHOS.add(threading.get_ident())
+    try:
+        yield
+    finally:
+        with _TRABALHOS_LOCK:
+            _TRABALHOS.discard(threading.get_ident())
+
+
+def trabalhos_ativos() -> int:
+    with _TRABALHOS_LOCK:
+        return len(_TRABALHOS)
+
+
+def erro_texto(ex: BaseException) -> str:
+    """Mensagem para a tela: erros do programa já são texto pronto; os outros ganham o tipo na frente."""
+    return str(ex) if isinstance(ex, RuntimeError) else f"{type(ex).__name__}: {ex}"
 
 
 def set_logger(fn) -> None:
-    """A interface gráfica redireciona o log para a janela."""
-    global _LOG_FN
-    _LOG_FN = fn
+    """Redireciona o log somente da thread/operação atual e dos workers que ela criar."""
+    _LOG_FN.set(fn)
 
 
 def log(msg: str) -> None:
-    if _LOG_FN:
-        _LOG_FN(msg)
+    fn = _LOG_FN.get()
+    if fn:
+        fn(msg)
     elif sys.stdout:
         print(msg, flush=True)
+
+
+def _no_contexto(fn, *a):
+    """Envolve uma tarefa de pool com o contexto de quem agendou (inclui o logger da operação).
+
+    O contexto é copiado aqui, na thread que agenda; devolve a função que o pool deve executar."""
+    ctx = contextvars.copy_context()
+    return lambda: ctx.run(fn, *a)
+
+
+def _map_no_contexto(ex, fn, itens):
+    """ex.map em que cada tarefa roda no pool com o contexto de quem agendou. Devolve os resultados do fn."""
+    return ex.map(lambda t: t(), [_no_contexto(fn, i) for i in itens])
+
+
+def _gravar_atomico(caminho: Path, dados: bytes) -> None:
+    """Escreve e publica o arquivo inteiro; uma queda não deixa um JSON/XML pela metade."""
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=caminho.parent, prefix=caminho.name + ".", suffix=".tmp", delete=False
+        ) as f:
+            tmp = Path(f.name)
+            f.write(dados)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(caminho)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def _texto_atomico(caminho: Path, texto: str, encoding: str = "utf-8") -> None:
+    _gravar_atomico(caminho, texto.encode(encoding))
+
+
+def _url_valida(url: str) -> str:
+    """Só HTTPS, sem credenciais; file://, http:// e URLs malformadas são recusados."""
+    try:
+        p = urllib.parse.urlsplit(url)
+        _ = p.port  # força a validação da porta
+    except ValueError as ex:
+        raise ValueError("URL inválida") from ex
+    if p.scheme.lower() != "https" or not p.hostname or p.username is not None or p.password is not None:
+        raise ValueError("são permitidas somente URLs HTTPS sem credenciais")
+    if any(ord(c) < 32 for c in url):
+        raise ValueError("URL contém caracteres de controle")
+    return url
+
+
+def _xml_seguro(dados: bytes, origem: str, max_mb: int = 64) -> ET.Element:
+    """Interpreta XML dos catálogos dos fabricantes. Recusa documento com DTD/entidades (bomba de expansão)
+    e acima do tamanho esperado; os catálogos são dados simples, sem precisar de DTD."""
+    if len(dados) > max_mb << 20:
+        raise RuntimeError(f"XML de {origem} maior que o esperado ({len(dados) / 1e6:.0f} MB)")
+    if re.search(rb"<!\s*(DOCTYPE|ENTITY)", dados, re.I):
+        raise RuntimeError(f"XML de {origem} com DTD/entidades, recusado")
+    # sem DTD não há entidades externas; entrada limitada e de origem conhecida
+    return ET.fromstring(dados)  # nosec B314
+
+
+def _no_dominio(url: str, *dominios: str) -> bool:
+    """True se a URL é HTTPS e o host é um dos domínios ou um subdomínio dele
+    (www.nvidia.com sim; xnvidia.com ou evil-amd.com não)."""
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    h = (p.hostname or "").lower().rstrip(".")
+    return p.scheme == "https" and any(h == d or h.endswith("." + d) for d in dominios)
+
+
+class _RedirecionamentoSeguro(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _url_valida(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def urlopen_seguro(url: str, timeout: int = 60, data: bytes | None = None, headers: dict | None = None):
+    req = urllib.request.Request(_url_valida(url), data=data, headers=headers or {"User-Agent": UA})
+    return urllib.request.build_opener(_RedirecionamentoSeguro).open(req, timeout=timeout)
 
 
 def vtuple(v: str | None) -> tuple:
@@ -126,11 +314,10 @@ def limpa_ver(v: str | None, instalada: str | None = None) -> str:
 def http_get(url: str, timeout: int = 60, data: bytes | None = None, headers: dict | None = None) -> bytes:
     h = {"User-Agent": UA}
     h.update(headers or {})
-    last = None
+    last: Exception | None = None
     for tentativa in range(3):
         try:
-            req = urllib.request.Request(url, data=data, headers=h)
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urlopen_seguro(url, timeout=timeout, data=data, headers=h) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -138,8 +325,11 @@ def http_get(url: str, timeout: int = 60, data: bytes | None = None, headers: di
             last = e
         except Exception as e:  # rede instável: tenta de novo
             last = e
-        time.sleep(1.5 * (tentativa + 1))
-    raise last  # type: ignore[misc]
+        if tentativa < 2:
+            time.sleep(1.5 * (tentativa + 1))
+    if last is not None:
+        raise last
+    raise RuntimeError(f"Não foi possível baixar {url}")
 
 
 def cached(url: str, name: str, ttl_h: float = 24, timeout: int = 90) -> bytes:
@@ -148,14 +338,18 @@ def cached(url: str, name: str, ttl_h: float = 24, timeout: int = 90) -> bytes:
     if p.exists() and time.time() - p.stat().st_mtime < ttl_h * 3600:
         return p.read_bytes()
     b = http_get(url, timeout=timeout)
-    p.write_bytes(b)
+    _gravar_atomico(p, b)
     return b
 
 
 def expand_cab(cab: Path, dest: Path) -> list[Path]:
     dest.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(SYS32 / "expand.exe"), "-F:*", str(cab), str(dest)],
-                   capture_output=True, check=False, creationflags=NO_WINDOW)
+    subprocess.run(
+        [str(SYS32 / "expand.exe"), "-F:*", str(cab), str(dest)],
+        capture_output=True,
+        check=False,
+        creationflags=NO_WINDOW,
+    )
     return [p for p in dest.rglob("*") if p.is_file()]
 
 
@@ -184,12 +378,25 @@ def powershell(script: str, timeout: int = 600) -> str:
     # Aberto a partir do PowerShell 7, o PSModulePath herdado faz o Windows PowerShell 5.1 carregar módulos
     # incompatíveis (Get-AuthenticodeSignature e outros falham). Sem a variável, o 5.1 usa os módulos dele.
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-    r = subprocess.run([str(SYS32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"), "-NoProfile", "-NonInteractive",
-                        "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc], capture_output=True, timeout=timeout,
-                       creationflags=NO_WINDOW, env=env)
+    r = subprocess.run(
+        [
+            str(SYS32 / "WindowsPowerShell" / "v1.0" / "powershell.exe"),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            enc,
+        ],
+        capture_output=True,
+        timeout=timeout,
+        creationflags=NO_WINDOW,
+        env=env,
+    )
     out = r.stdout.decode("utf-8", "replace").strip()
-    if r.returncode != 0 and not out:
-        raise RuntimeError(_erro_ps(r.stderr.decode("utf-8", "replace")))
+    if r.returncode != 0:
+        detalhe = _erro_ps(r.stderr.decode("utf-8", "replace")) or f"código de saída {r.returncode}"
+        raise RuntimeError(detalhe)
     return out
 
 
@@ -214,19 +421,6 @@ def _dec(b: bytes | None) -> str:
         return b.decode("cp850", "replace")
 
 
-def caminho_curto(p: Path) -> str:
-    """Caminho 8.3 (sem espaços) para comandos de instaladores que não aceitam aspas. Se não houver, devolve o original."""
-    try:
-        import ctypes
-        buf = ctypes.create_unicode_buffer(1024)
-        n = ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, 1024)
-        if 0 < n < 1024:
-            return buf.value
-    except Exception:
-        pass
-    return str(p)
-
-
 def recurso(nome: str) -> Path:
     """Arquivo da pasta assets (logo, ícone), tanto rodando do código quanto de dentro do .exe."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -236,6 +430,7 @@ def recurso(nome: str) -> Path:
 def is_admin() -> bool:
     try:
         import ctypes
+
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
@@ -250,7 +445,8 @@ def sha256_file(p: Path) -> str:
 
 
 def md5_file(p: Path) -> str:
-    h = hashlib.md5()
+    # é o hash que o catálogo da Dell publica; a autenticidade do arquivo vem da assinatura Authenticode
+    h = hashlib.md5(usedforsecurity=False)
     with p.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
@@ -358,9 +554,19 @@ FABRICANTES_PECA = {
     "Genesys Logic": ({"05E3"}, set(), r"genesys"),
 }
 # como cada fabricante de PC assina pacotes que ele mesmo publica no Windows Update/Catálogo
-PROVEDOR_OEM = {"lenovo": r"lenovo", "dell": r"\bdell\b|alienware", "hp": r"\bhp\b|hewlett", "asus": r"asus",
-                "acer": r"\bacer\b", "msi": r"micro-star|\bmsi\b", "gigabyte": r"gigabyte", "samsung": r"samsung",
-                "microsoft": r"microsoft", "avell": r"avell", "positivo": r"positivo"}
+PROVEDOR_OEM = {
+    "lenovo": r"lenovo",
+    "dell": r"\bdell\b|alienware",
+    "hp": r"\bhp\b|hewlett",
+    "asus": r"asus",
+    "acer": r"\bacer\b",
+    "msi": r"micro-star|\bmsi\b",
+    "gigabyte": r"gigabyte",
+    "samsung": r"samsung",
+    "microsoft": r"microsoft",
+    "avell": r"avell",
+    "positivo": r"positivo",
+}
 
 
 def fabricante_peca(d: dict) -> tuple[str, str] | None:
@@ -382,11 +588,15 @@ def fabricante_peca(d: dict) -> tuple[str, str] | None:
 
 
 # só versões finais: nada de beta, alpha, preview, insider ou release candidate
-NAO_ESTAVEL = re.compile(r"\b(beta|alpha|preview|pre-?release|insider|early access|release candidate|rc\d*|eap)\b", re.I)
+NAO_ESTAVEL = re.compile(
+    r"\b(beta|alpha|preview|pre-?release|insider|early access|release candidate|rc\d*|eap)\b", re.I
+)
 
 
 def estavel(c: dict) -> bool:
-    texto = " ".join(str(c.get(k) or "") for k in ("title", "pkg_version", "version", "category", "products", "classif"))
+    texto = " ".join(
+        str(c.get(k) or "") for k in ("title", "pkg_version", "version", "category", "products", "classif")
+    )
     return not NAO_ESTAVEL.search(texto)
 
 
@@ -449,7 +659,9 @@ def inventario() -> tuple[dict, list[dict]]:
         d["cls"] = (d.get("cls") or "").upper() or classe_pelos_ids(hw + d["compat"])
         if not d.get("name") or d["name"] == did:  # sem driver o Windows não dá nome: monta um legível
             fab = fabricante_peca({"hwids": hw})
-            d["name"] = f"{NOME_CLASSE.get(d['cls'], 'Dispositivo')} {fab[0] if fab else ''} (sem driver)".replace("  ", " ")
+            d["name"] = f"{NOME_CLASSE.get(d['cls'], 'Dispositivo')} {fab[0] if fab else ''} (sem driver)".replace(
+                "  ", " "
+            )
         inf = (d.get("inf") or "").lower()
         d["inbox"] = bool(inf) and not inf.startswith("oem")
         d["sem_driver"] = d.get("err") in (1, 18, 28, 31, 37, 39, 52) or not inf
@@ -459,13 +671,29 @@ def inventario() -> tuple[dict, list[dict]]:
 
 
 # classe do aparelho pelos IDs de classe (USB/PCI), para quando ele está sem driver e o Windows não informa
-_CLASSE_POR_ID = [(r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_E0", "BLUETOOTH"), (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_0E", "CAMERA"),
-                  (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_07", "PRINTER"), (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_01", "MEDIA"),
-                  (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_03", "HIDCLASS"), (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_02", "NET"),
-                  (r"PCI\\.*CC_02", "NET"), (r"PCI\\.*CC_03", "DISPLAY"), (r"PCI\\.*CC_040[13]", "MEDIA"),
-                  (r"PCI\\.*CC_01", "SCSIADAPTER"), (r"HDAUDIO\\", "MEDIA")]
-NOME_CLASSE = {"BLUETOOTH": "Bluetooth", "CAMERA": "Câmera", "PRINTER": "Impressora", "MEDIA": "Áudio", "HIDCLASS": "Dispositivo de entrada",
-               "NET": "Placa de rede", "DISPLAY": "Placa de vídeo", "SCSIADAPTER": "Controlador de disco"}
+_CLASSE_POR_ID = [
+    (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_E0", "BLUETOOTH"),
+    (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_0E", "CAMERA"),
+    (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_07", "PRINTER"),
+    (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_01", "MEDIA"),
+    (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_03", "HIDCLASS"),
+    (r"USB\\(COMPAT_VID_[0-9A-F]{4}&)?CLASS_02", "NET"),
+    (r"PCI\\.*CC_02", "NET"),
+    (r"PCI\\.*CC_03", "DISPLAY"),
+    (r"PCI\\.*CC_040[13]", "MEDIA"),
+    (r"PCI\\.*CC_01", "SCSIADAPTER"),
+    (r"HDAUDIO\\", "MEDIA"),
+]
+NOME_CLASSE = {
+    "BLUETOOTH": "Bluetooth",
+    "CAMERA": "Câmera",
+    "PRINTER": "Impressora",
+    "MEDIA": "Áudio",
+    "HIDCLASS": "Dispositivo de entrada",
+    "NET": "Placa de rede",
+    "DISPLAY": "Placa de vídeo",
+    "SCSIADAPTER": "Controlador de disco",
+}
 
 
 def classe_pelos_ids(ids: list[str]) -> str:
@@ -507,9 +735,15 @@ def fonte_lenovo(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
             continue
     if cat is None:
         return f"Lenovo não publica catálogo para MT {mt} (linha consumer?)"
-    root = ET.fromstring(cat.decode("utf-8-sig", "replace").encode())
-    pkgs = [(p.findtext("location"), p.findtext("category"), (p.find("checksum").text if p.find("checksum") is not None else ""))
-            for p in root.findall("package")]
+    root = _xml_seguro(cat, "Lenovo")
+    pkgs = [
+        (
+            p.findtext("location"),
+            p.findtext("category"),
+            _txt(p, "checksum"),
+        )
+        for p in root.findall("package")
+    ]
 
     def baixa(item):
         loc, catg, chk = item
@@ -522,14 +756,14 @@ def fonte_lenovo(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
         return loc, catg, b
 
     with cf.ThreadPoolExecutor(8) as ex:
-        res = list(ex.map(lambda i: _safe(baixa, i), pkgs))
+        res = list(_map_no_contexto(ex, lambda i: _safe(baixa, i), pkgs))
     n = 0
     for r in res:
         if not r:
             continue
         loc, catg, b = r
         try:
-            p = ET.fromstring(re.sub(rb"<\?pcdDescriptor[^>]*\?>", b"", b.lstrip(b"\xef\xbb\xbf")))
+            p = _xml_seguro(re.sub(rb"<\?pcdDescriptor[^>]*\?>", b"", b.lstrip(b"\xef\xbb\xbf")), f"Lenovo {loc}")
         except ET.ParseError:
             continue
         pid = p.get("id")
@@ -540,13 +774,20 @@ def fonte_lenovo(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
         inst = p.find("Files/Installer/File")
         fname = _txt(inst, "Name") if inst is not None else ""
         cand_base = {
-            "cid": f"LEN:{pid}", "source": "OEM", "source_name": f"Lenovo ({mt}, {osu})",
-            "title": title, "pkg_version": pver, "date": rel, "category": catg,
-            "url": f"{base}/{fname}" if fname else "", "file": fname,
+            "cid": f"LEN:{pid}",
+            "source": "OEM",
+            "source_name": f"Lenovo ({mt}, {osu})",
+            "title": title,
+            "pkg_version": pver,
+            "date": rel,
+            "category": catg,
+            "url": f"{base}/{fname}" if fname else "",
+            "file": fname,
             "sha256": _txt(inst, "CRC").upper() if inst is not None else "",
             "size": int(_txt(inst, "Size", "0") or 0) if inst is not None else 0,
-            "extract": _txt(p, "ExtractCommand"), "install": _txt(p, "Install/Cmdline"),
-            "install_rc": (p.find("Install").get("rc") if p.find("Install") is not None else "0") or "0",
+            "extract": _txt(p, "ExtractCommand"),
+            "install": _txt(p, "Install/Cmdline"),
+            "install_rc": (p.find("Install").get("rc") if p.find("Install") is not None else "0") or "0",  # type: ignore[union-attr]
             "readme": f"{base}/{_txt(p, 'Files/Readme/File/Name')}" if p.find("Files/Readme/File") is not None else "",
             "kind": "firmware" if re.search(r"BIOS|Firmware", catg or "", re.I) else "driver",
         }
@@ -575,9 +816,17 @@ def fonte_lenovo(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
             hits.sort(key=lambda x: (len(x[0]), bool(drv_ver.get(x[1]))), reverse=True)
             hit, key = hits[0]
             v = drv_ver.get(key) or next((drv_ver[i] for _, i in hits if drv_ver.get(i)), "")
-            d["cands"].append(dict(cand_base, version=limpa_ver(v or pver, d.get("ver")), version_is_pkg=not v,
-                                   match_id=hit,
-                                   level=("exato" if especificidade_pacote(key) == "exato" else "chip") if hit in d["hwids"] else "modelo"))
+            d["cands"].append(
+                dict(
+                    cand_base,
+                    version=limpa_ver(v or pver, d.get("ver")),
+                    version_is_pkg=not v,
+                    match_id=hit,
+                    level=("exato" if especificidade_pacote(key) == "exato" else "chip")
+                    if hit in d["hwids"]
+                    else "modelo",
+                )
+            )
             n += 1
     return f"ok - {len(pkgs)} pacotes do modelo, {n} associações"
 
@@ -600,7 +849,7 @@ def fonte_dell(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
     if not re.fullmatch(r"[0-9A-F]{4}", sku):
         return f"SystemSKU '{sku}' não é um System ID Dell"
     xml = cab_xml("https://downloads.dell.com/catalog/CatalogPC.cab", "dell_CatalogPC.cab", 24)
-    root = ET.fromstring(xml)
+    root = _xml_seguro(xml, "Dell")
     oscodes = DELL_OS[win_major(sysinfo)]
     n = tot = 0
     for sc in root.iter("SoftwareComponent"):
@@ -608,26 +857,32 @@ def fonte_dell(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
             continue
         if not any(o.get("osCode") in oscodes for o in sc.iter("OperatingSystem")):
             continue
-        ctype = sc.find("ComponentType").get("value") if sc.find("ComponentType") is not None else ""
+        ct = sc.find("ComponentType")
+        ctype = ct.get("value") if ct is not None else ""
         if ctype not in ("DRVR", "BIOS", "FRMW"):
             continue
         tot += 1
         name = (sc.findtext("Name/Display") or "").strip()
         catg = (sc.findtext("Category/Display") or "").strip()
         rel = sc.get("releaseDate") or ""
-        try:
+        with contextlib.suppress(ValueError):
             rel = dt.datetime.strptime(rel, "%B %d, %Y").strftime("%Y-%m-%d")
-        except ValueError:
-            pass
         path = sc.get("path") or ""
         cand_base = {
-            "cid": f"DELL:{sc.get('releaseID')}", "source": "OEM", "source_name": f"Dell (SKU {sku})",
-            "title": name, "pkg_version": f"{sc.get('vendorVersion')} ({sc.get('dellVersion')})",
-            "version": sc.get("vendorVersion"), "date": rel, "category": catg,
-            "url": f"https://downloads.dell.com/{path}", "file": path.rsplit("/", 1)[-1],
-            "md5": (sc.get("hashMD5") or "").upper(), "size": int(sc.get("size") or 0),
+            "cid": f"DELL:{sc.get('releaseID')}",
+            "source": "OEM",
+            "source_name": f"Dell (SKU {sku})",
+            "title": name,
+            "pkg_version": f"{sc.get('vendorVersion')} ({sc.get('dellVersion')})",
+            "version": sc.get("vendorVersion"),
+            "date": rel,
+            "category": catg,
+            "url": f"https://downloads.dell.com/{path}",
+            "file": path.rsplit("/", 1)[-1],
+            "md5": (sc.get("hashMD5") or "").upper(),
+            "size": int(sc.get("size") or 0),
             "kind": "firmware" if ctype in ("BIOS", "FRMW") else "driver",
-            "readme": (sc.find("ImportantInfo").get("URL") if sc.find("ImportantInfo") is not None else ""),
+            "readme": (sc.find("ImportantInfo").get("URL") if sc.find("ImportantInfo") is not None else ""),  # type: ignore[union-attr]
         }
         pcis = []
         for pi in sc.iter("PCIInfo"):
@@ -648,8 +903,15 @@ def fonte_dell(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
                     break
         if not casou and not pcis:
             # Dell não informa HWID para este pacote: aplicável ao modelo, conferir pelo nome
-            sistema.append(dict(cand_base, match_id=f"modelo {sku}", level="modelo", status="VERIFICAR",
-                                note="Dell não publica Hardware ID deste pacote; compare pelo nome"))
+            sistema.append(
+                dict(
+                    cand_base,
+                    match_id=f"modelo {sku}",
+                    level="modelo",
+                    status="VERIFICAR",
+                    note="Dell não publica Hardware ID deste pacote; compare pelo nome",
+                )
+            )
     return f"ok - {tot} pacotes para o SKU {sku}, {n} associações"
 
 
@@ -661,7 +923,7 @@ def fonte_hp(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
     if not re.fullmatch(r"[0-9A-F]{4}", plat):
         return f"BaseBoard '{plat}' não é um Platform ID HP"
     pl = cab_xml("https://hpia.hpcloud.hp.com/ref/platformList.cab", "hp_platformList.cab", 72)
-    root = ET.fromstring(pl)
+    root = _xml_seguro(pl, "HP")
     alvo = None
     for p in root.iter("Platform"):
         ids = [s.strip().upper() for s in (p.findtext("SystemID") or "").split(",")]
@@ -676,8 +938,14 @@ def fonte_hp(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
     for o in alvo.findall("OS"):
         if (o.findtext("IsWindows11") == "true") != w11 or o.findtext("OSArchitecture") != "64":
             continue
-        oss.append(((o.findtext("OSReleaseIdDisplay") or "").upper() == disp, int(o.findtext("OSBuildId") or 0),
-                    o.findtext("OSVersion"), o.findtext("OSReleaseIdFilename")))
+        oss.append(
+            (
+                (o.findtext("OSReleaseIdDisplay") or "").upper() == disp,
+                int(o.findtext("OSBuildId") or 0),
+                o.findtext("OSVersion"),
+                o.findtext("OSReleaseIdFilename"),
+            )
+        )
     if not oss:
         return f"HP não tem referência de Windows {11 if w11 else 10} para {plat}"
     oss.sort(reverse=True)
@@ -688,7 +956,7 @@ def fonte_hp(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
         for r_ in dict.fromkeys([rid, (rid or "").lower(), (rid or "").upper()]):
             url = f"https://hpia.hpcloud.hp.com/ref/{pl_low}/{pl_low}_64_{osv}.{r_}.cab"
             try:
-                ref = ET.fromstring(cab_xml(url, f"hp_{pl_low}_{osv}.{r_}.cab", 24))
+                ref = _xml_seguro(cab_xml(url, f"hp_{pl_low}_{osv}.{r_}.cab", 24), "HP")
                 rid = r_
                 break
             except urllib.error.HTTPError:
@@ -707,11 +975,18 @@ def fonte_hp(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
     def cand(ui, spid):
         catg = ui.findtext("Category") or ""
         return {
-            "cid": f"HP:{spid}", "source": "OEM", "source_name": f"HP ({modelo}, {osv}.{rid})",
-            "title": ui.findtext("Name"), "pkg_version": ui.findtext("Version"),
-            "version": ui.findtext("Version"), "version_is_pkg": True, "date": ui.findtext("DateReleased"),
-            "category": catg, "url": "https://" + (ui.findtext("Url") or "").split("://")[-1],
-            "file": (ui.findtext("Url") or "").rsplit("/", 1)[-1], "sha256": (ui.findtext("SHA256") or "").upper(),
+            "cid": f"HP:{spid}",
+            "source": "OEM",
+            "source_name": f"HP ({modelo}, {osv}.{rid})",
+            "title": ui.findtext("Name"),
+            "pkg_version": ui.findtext("Version"),
+            "version": ui.findtext("Version"),
+            "version_is_pkg": True,
+            "date": ui.findtext("DateReleased"),
+            "category": catg,
+            "url": "https://" + (ui.findtext("Url") or "").split("://")[-1],
+            "file": (ui.findtext("Url") or "").rsplit("/", 1)[-1],
+            "sha256": (ui.findtext("SHA256") or "").upper(),
             "size": int(ui.findtext("Size") or 0),
             "readme": "https://" + (ui.findtext("ReleaseNotesUrl") or "").split("://")[-1],
             "kind": "firmware" if re.search(r"BIOS|Firmware", catg, re.I) else "driver",
@@ -731,7 +1006,9 @@ def fonte_hp(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
             for r in refs:
                 if r in sp and (d["id"], r) not in vistos:
                     vistos.add((d["id"], r))
-                    nivel = "exato" if especificidade(hit) == "exato" and especificidade_pacote(hid) == "exato" else "chip"
+                    nivel = (
+                        "exato" if especificidade(hit) == "exato" and especificidade_pacote(hid) == "exato" else "chip"
+                    )
                     d["cands"].append(dict(cand(sp[r], r), match_id=hit, level=nivel))
                     n += 1
     return f"ok - {len(sp)} softpaqs na referência {osv}.{rid}, {n} associações"
@@ -743,9 +1020,11 @@ def fonte_hp(sysinfo: dict, devs: list[dict], sistema: list[dict]) -> str:
 # se mudarem, esta fonte falha sozinha e o programa segue com o Windows Update e o Catálogo.
 
 NV_LISTA = "https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID={tipo}&ParentID={pai}"
-NV_BUSCA = ("https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php"
-            "?func=DriverManualLookup&psid={psid}&pfid={pfid}&osID={osid}&languageCode=1033&beta=0&isWHQL=1"
-            "&dch=1&upCRD=0&sort1=0&numberOfResults=1")
+NV_BUSCA = (
+    "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php"
+    "?func=DriverManualLookup&psid={psid}&pfid={pfid}&osID={osid}&languageCode=1033&beta=0&isWHQL=1"
+    "&dch=1&upCRD=0&sort1=0&numberOfResults=1"
+)
 NV_OS = {11: 135, 10: 57}  # Windows 11 / Windows 10 64 bits
 
 
@@ -755,12 +1034,12 @@ def eh_nvidia(d: dict) -> bool:
 
 def nv_de_windows(v: str | None) -> str:
     """Versão do Windows (32.0.15.6636) -> versão da NVIDIA (566.36). Já no formato NVIDIA, devolve igual."""
-    p = [x for x in re.findall(r"\d+", v or "")]
+    p = list(re.findall(r"\d+", v or ""))
     if len(p) == 2:
         return f"{int(p[0])}.{p[1]}"
     if len(p) < 4:
         return v or ""
-    dig = (p[2][-1] + p[3].zfill(4))  # 15.6636 -> "5" + "6636"
+    dig = p[2][-1] + p[3].zfill(4)  # 15.6636 -> "5" + "6636"
     return f"{int(dig[:3])}.{dig[3:]}"
 
 
@@ -779,22 +1058,25 @@ def _nv_norm(nome: str) -> str:
 
 def _nv_lista(tipo: int, pai: int | str = "") -> list[tuple[str, str]]:
     xml = cached(NV_LISTA.format(tipo=tipo, pai=pai), f"nv_lista_{tipo}_{pai}.xml", 24 * 7, timeout=40)
-    raiz = ET.fromstring(xml)
+    raiz = _xml_seguro(xml, "NVIDIA")
     return [(_txt(v, "Name"), _txt(v, "Value")) for v in raiz.iter("LookupValue") if _txt(v, "Value")]
 
 
 def nv_produto(nome: str, notebook: bool) -> tuple[str, str, str] | None:
     """(psid, pfid, nome do produto) na lista oficial da NVIDIA, preferindo a série de notebook em notebook."""
     alvo = _nv_norm(nome)
-    alvos = [alvo] + ([alvo + " laptop gpu"] if notebook and "laptop" not in alvo else []) + \
-        ([alvo.replace(" laptop gpu", "")] if "laptop gpu" in alvo else [])
+    alvos = (
+        [alvo]
+        + ([alvo + " laptop gpu"] if notebook and "laptop" not in alvo else [])
+        + ([alvo.replace(" laptop gpu", "")] if "laptop gpu" in alvo else [])
+    )
     series = [s for s in _nv_lista(2, 1) if re.search(r"geforce|titan", s[0], re.I)]
     series.sort(key=lambda s: ("notebook" in s[0].lower()) != notebook)  # a do tipo do PC primeiro
-    for nome_serie, psid in series:
+    for _nome_serie, psid in series:
         try:
             produtos = _nv_lista(3, psid)
-        except Exception:
-            continue
+        except Exception:  # uma série que falha não impede as outras
+            produtos = []
         for nome_prod, pfid in produtos:
             if _nv_norm(nome_prod) in alvos:
                 return psid, pfid, nome_prod
@@ -808,10 +1090,16 @@ def nv_driver(psid: str, pfid: str, osid: int) -> dict | None:
         info = item.get("downloadInfo") or {}
         if str(info.get("Success", "1")) != "1" or not info.get("DownloadURL"):
             continue
-        return {"versao": str(info.get("Version") or ""), "url": info["DownloadURL"],
-                "nome": urllib.parse.unquote(info.get("Name") or ""), "beta": str(info.get("IsBeta", "0")) == "1",
-                "whql": str(info.get("IsWHQL", "1")) == "1", "data": str(info.get("ReleaseDateTime") or "")[:40],
-                "tamanho": str(info.get("DownloadURLFileSize") or ""), "id": str(info.get("ID") or "")}
+        return {
+            "versao": str(info.get("Version") or ""),
+            "url": info["DownloadURL"],
+            "nome": urllib.parse.unquote(info.get("Name") or ""),
+            "beta": str(info.get("IsBeta", "0")) == "1",
+            "whql": str(info.get("IsWHQL", "1")) == "1",
+            "data": str(info.get("ReleaseDateTime") or "")[:40],
+            "tamanho": str(info.get("DownloadURLFileSize") or ""),
+            "id": str(info.get("ID") or ""),
+        }
     return None
 
 
@@ -829,17 +1117,30 @@ def fonte_nvidia(sysinfo: dict, devs: list[dict]) -> str:
         if not info or info["beta"] or not info["whql"] or not re.fullmatch(r"\d{3}\.\d{2}", info["versao"]):
             achados.append(f"{nome_prod}: sem driver WHQL estável")
             continue
-        if not re.match(r"https://[\w.-]*nvidia\.com/", info["url"]):
+        if not _no_dominio(info["url"], "nvidia.com"):
             achados.append(f"{nome_prod}: link fora do domínio da NVIDIA, ignorado")
             continue
         prefixo = ".".join((d.get("ver") or "32.0").split(".")[:2])
-        d["cands"].append({
-            "cid": f"NV:{info['id'] or info['versao']}", "source": "NV", "source_name": "NVIDIA (site oficial)",
-            "title": f"NVIDIA {info['nome'] or 'Game Ready Driver'} {info['versao']} ({nome_prod})",
-            "version": windows_de_nv(info["versao"], prefixo), "nv_version": info["versao"], "date": info["data"],
-            "provider": "NVIDIA", "match_id": d["hwids"][0] if d["hwids"] else "", "level": "fabricante", "kind": "driver",
-            "url": info["url"], "file": info["url"].rsplit("/", 1)[-1], "signer": "NVIDIA",
-            "category": "Display", "size": 0})
+        d["cands"].append(
+            {
+                "cid": f"NV:{info['id'] or info['versao']}",
+                "source": "NV",
+                "source_name": "NVIDIA (site oficial)",
+                "title": f"NVIDIA {info['nome'] or 'Game Ready Driver'} {info['versao']} ({nome_prod})",
+                "version": windows_de_nv(info["versao"], prefixo),
+                "nv_version": info["versao"],
+                "date": info["data"],
+                "provider": "NVIDIA",
+                "match_id": d["hwids"][0] if d["hwids"] else "",
+                "level": "fabricante",
+                "kind": "driver",
+                "url": info["url"],
+                "file": info["url"].rsplit("/", 1)[-1],
+                "signer": "NVIDIA",
+                "category": "Display",
+                "size": 0,
+            }
+        )
         achados.append(f"{nome_prod}: {info['versao']}")
     return "ok - " + "; ".join(achados) if achados else "ok - nenhuma placa NVIDIA"
 
@@ -867,13 +1168,20 @@ def amd_sku(d: dict) -> str:
 def amd_pacotes() -> list[dict]:
     """Pacotes WHQL publicados pela AMD (podem ser vários: linha atual e linhas de placas mais antigas)."""
     idx = json.loads(cached(AMD_VERSAO, "amd_version.json", 12, timeout=40).decode("utf-8-sig"))
-    urls = [v["url"] for k, v in idx.items() if isinstance(v, dict) and v.get("url")
-            and re.search(r"whql", k, re.I) and not re.search(r"beta", k, re.I) and re.search(r"consumer", k, re.I)]
+    urls = [
+        v["url"]
+        for k, v in idx.items()
+        if isinstance(v, dict)
+        and v.get("url")
+        and re.search(r"whql", k, re.I)
+        and not re.search(r"beta", k, re.I)
+        and re.search(r"consumer", k, re.I)
+    ]
     out, vistos = [], set()
     for u in dict.fromkeys(urls):
-        if not re.match(r"https?://[\w.-]*(amd|ati)\.com/", u):
+        if not _no_dominio(u, "amd.com", "ati.com"):
             continue
-        nome = "amd_" + hashlib.sha1(u.encode()).hexdigest()[:12] + ".json"
+        nome = "amd_" + hashlib.sha1(u.encode(), usedforsecurity=False).hexdigest()[:12] + ".json"  # só nomeia o cache
         dados = json.loads(cached(u, nome, 12, timeout=40).decode("utf-8-sig"))
         for p in dados if isinstance(dados, list) else [dados]:
             if p.get("fullbuild") and p["fullbuild"] not in vistos:
@@ -884,8 +1192,12 @@ def amd_pacotes() -> list[dict]:
 
 def amd_versao_instalada(instance_id: str) -> str:
     """Versão de lançamento da AMD gravada pelo driver instalado (mesmo formato do site: 26.20.29.02-...)."""
-    ps = ("$k=(Get-PnpDeviceProperty -InstanceId '" + instance_id.replace("'", "''") + "' -KeyName DEVPKEY_Device_Driver).Data;"
-          "(Get-ItemProperty \"HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\$k\" -ErrorAction Stop).ReleaseVersion")
+    ps = (
+        "$k=(Get-PnpDeviceProperty -InstanceId '"
+        + instance_id.replace("'", "''")
+        + "' -KeyName DEVPKEY_Device_Driver).Data;"
+        '(Get-ItemProperty "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\$k" -ErrorAction Stop).ReleaseVersion'
+    )
     try:
         return powershell(ps, 60).strip().splitlines()[-1].strip()
     except Exception:
@@ -903,31 +1215,51 @@ def fonte_amd(sysinfo: dict, devs: list[dict]) -> str:
         if not eh_amd_video(d):
             continue
         sku = amd_sku(d)
-        aceitos = [p for p in pacotes if sku and sku in (p.get("skus") or []) and estavel({"title": p.get("edition"),
-                                                                                         "version": p.get("externalbuildversion")})]
+        aceitos = [
+            p
+            for p in pacotes
+            if sku
+            and sku in (p.get("skus") or [])
+            and estavel({"title": p.get("edition"), "version": p.get("externalbuildversion")})
+        ]
         if not aceitos:
             achados.append(f"{d.get('name')} ({sku or 'sem ID'}): não consta na lista de placas do Adrenalin WHQL")
             continue
-        p = max(aceitos, key=lambda p: _amd_num(p.get("internalbuildversion")))
+        p = max(aceitos, key=lambda p: _amd_num(p.get("internalbuildversion") or ""))
         url = p["fullbuild"]
-        if not re.match(r"https://[\w.-]*(amd|ati)\.com/", url):
+        if not _no_dominio(url, "amd.com", "ati.com"):
             achados.append(f"{d.get('name')}: link fora do domínio da AMD, ignorado")
             continue
         d["amd_release"] = amd_versao_instalada(d["id"]) if d.get("id") else ""
-        d["cands"].append({
-            "cid": f"AMD:{p.get('externalbuildversion')}", "source": "AMD", "source_name": "AMD (site oficial)",
-            "title": f"{p.get('edition') or 'AMD Software: Adrenalin Edition'} {p.get('externalbuildversion')}",
-            "version": (p.get("internalbuildversion") or "").split("-")[0], "amd_version": p.get("externalbuildversion"),
-            "date": p.get("releasedate"), "provider": "Advanced Micro Devices", "match_id": sku, "level": "fabricante",
-            "kind": "driver", "url": url, "file": url.rsplit("/", 1)[-1], "signer": "Advanced Micro Devices",
-            "readme": p.get("releasenotes") or "", "category": "Display",
-            # a AMD só entrega o instalador para quem baixa pelo site dela (download direto devolve uma página):
-            # o programa avisa e abre a página oficial; não baixa nem instala
-            "manual": "a AMD só libera o download pelo site dela: use o botão 'Abrir site da AMD'",
-            "pagina": p.get("releasenotes") or "https://www.amd.com/en/support/download/drivers.html",
-            "size": int(float(p.get("fullbuildfilesize") or 0) * 1e6)})
-        achados.append(f"{d.get('name')} ({sku}): Adrenalin {p.get('externalbuildversion')}" +
-                       ("" if d["amd_release"] else " (versão instalada não informada pelo driver: não comparado)"))
+        d["cands"].append(
+            {
+                "cid": f"AMD:{p.get('externalbuildversion')}",
+                "source": "AMD",
+                "source_name": "AMD (site oficial)",
+                "title": f"{p.get('edition') or 'AMD Software: Adrenalin Edition'} {p.get('externalbuildversion')}",
+                "version": (p.get("internalbuildversion") or "").split("-")[0],
+                "amd_version": p.get("externalbuildversion"),
+                "date": p.get("releasedate"),
+                "provider": "Advanced Micro Devices",
+                "match_id": sku,
+                "level": "fabricante",
+                "kind": "driver",
+                "url": url,
+                "file": url.rsplit("/", 1)[-1],
+                "signer": "Advanced Micro Devices",
+                "readme": p.get("releasenotes") or "",
+                "category": "Display",
+                # a AMD só entrega o instalador para quem baixa pelo site dela (download direto devolve uma página):
+                # o programa avisa e abre a página oficial; não baixa nem instala
+                "manual": "a AMD só libera o download pelo site dela: use o botão 'Abrir site da AMD'",
+                "pagina": p.get("releasenotes") or "https://www.amd.com/en/support/download/drivers.html",
+                "size": int(float(p.get("fullbuildfilesize") or 0) * 1e6),
+            }
+        )
+        achados.append(
+            f"{d.get('name')} ({sku}): Adrenalin {p.get('externalbuildversion')}"
+            + ("" if d["amd_release"] else " (versão instalada não informada pelo driver: não comparado)")
+        )
     return "ok - " + "; ".join(achados) if achados else "ok - nenhuma placa AMD"
 
 
@@ -959,18 +1291,28 @@ def fonte_wu(sysinfo: dict, devs: list[dict]) -> str:
     n = 0
     for u in itens:
         hid = (u.get("hwid") or "").upper()
-        prov = (u.get("provider") or u.get("mfr") or "")
+        prov = u.get("provider") or u.get("mfr") or ""
         vm = re.findall(r"\d+(?:\.\d+){2,3}", u.get("title") or "")
         for d in devs:
             hit = id_match(d["mids"], hid)
             if hit:
-                d["cands"].append({
-                    "cid": f"WU:{u['id']}", "source": "WU", "source_name": "Windows Update",
-                    "title": u.get("title"), "version": vm[-1] if vm else "", "date": u.get("date"),
-                    "provider": prov, "match_id": hit, "level": especificidade(hit),
-                    "size": u.get("size") or 0, "kind": "driver", "category": u.get("cls"),
-                    "url": f"https://www.catalog.update.microsoft.com/Search.aspx?q={urllib.parse.quote(hid)}",
-                })
+                d["cands"].append(
+                    {
+                        "cid": f"WU:{u['id']}",
+                        "source": "WU",
+                        "source_name": "Windows Update",
+                        "title": u.get("title"),
+                        "version": vm[-1] if vm else "",
+                        "date": u.get("date"),
+                        "provider": prov,
+                        "match_id": hit,
+                        "level": especificidade(hit),
+                        "size": u.get("size") or 0,
+                        "kind": "driver",
+                        "category": u.get("cls"),
+                        "url": f"https://www.catalog.update.microsoft.com/Search.aspx?q={urllib.parse.quote(hid)}",
+                    }
+                )
                 n += 1
     return f"ok - {len(itens)} drivers oferecidos, {n} associados a dispositivos"
 
@@ -987,39 +1329,59 @@ def _cell(row: str, uid: str, c: int) -> str:
 
 
 def catalogo_busca(q: str) -> list[dict]:
-    key = hashlib.sha1(q.encode()).hexdigest()[:16]
+    key = hashlib.sha1(q.encode(), usedforsecurity=False).hexdigest()[:16]  # só nomeia o cache
     b = cached(CAT_SEARCH + urllib.parse.quote(q), f"mucat_{key}.html", 24, timeout=45)
     t = b.decode("utf-8", "replace")
     rows = []
     for m in ROW.finditer(t):
         uid, row = m.group(1), m.group(0)
         size = re.search(rf'id="{uid}_originalSize">(\d+)<', row)
-        rows.append({"id": uid, "title": re.sub(r"\s+", " ", _cell(row, uid, 1)),
-                     "products": re.sub(r"\s+", " ", _cell(row, uid, 2)), "classif": _cell(row, uid, 3),
-                     "date": _cell(row, uid, 4), "version": _cell(row, uid, 5),
-                     "size": int(size.group(1)) if size else 0})
+        rows.append(
+            {
+                "id": uid,
+                "title": re.sub(r"\s+", " ", _cell(row, uid, 1)),
+                "products": re.sub(r"\s+", " ", _cell(row, uid, 2)),
+                "classif": _cell(row, uid, 3),
+                "date": _cell(row, uid, 4),
+                "version": _cell(row, uid, 5),
+                "size": int(size.group(1)) if size else 0,
+            }
+        )
     return rows
 
 
 def catalogo_detalhe(uid: str) -> dict:
     """Página oficial do update: lista 'Supported Hardware IDs', provedor e versão reais."""
-    b = cached(f"https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid={uid}",
-               f"mucat_det_{uid}.html", 24 * 7, timeout=45)
+    b = cached(
+        f"https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid={uid}",
+        f"mucat_det_{uid}.html",
+        24 * 7,
+        timeout=45,
+    )
     t = b.decode("utf-8", "replace")
     hw = set()
     i = t.find('id="driverhwIDs"')
     if i >= 0:
         j = t.find("</div>\r\n            </div>", i)
-        bloco = t[i:j if j > 0 else i + 2_000_000]
-        hw = {html.unescape(x).strip().upper() for x in re.findall(r'<div style="padding-bottom: 0.3em;">\s*(.*?)\s*</div>', bloco, re.S)}
+        bloco = t[i : j if j > 0 else i + 2_000_000]
+        hw = {
+            html.unescape(x).strip().upper()
+            for x in re.findall(r'<div style="padding-bottom: 0.3em;">\s*(.*?)\s*</div>', bloco, re.S)
+        }
     txt = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t)))
 
     def campo(rot):
         m = re.search(rot + r":\s*(.*?)\s+(?:Driver |Version|More information|Support Url|Company)", txt)
         return m.group(1).strip() if m else ""
+
     ver = re.search(r"Driver Provider:.*?Version:\s*(\S+)", txt)
-    return {"hwids": hw, "provider": campo("Driver Provider"), "manufacturer": campo("Driver Manufacturer"),
-            "model": campo("Driver Model"), "version": ver.group(1) if ver else ""}
+    return {
+        "hwids": hw,
+        "provider": campo("Driver Provider"),
+        "manufacturer": campo("Driver Manufacturer"),
+        "model": campo("Driver Model"),
+        "version": ver.group(1) if ver else "",
+    }
 
 
 def _alvo_catalogo(d: dict) -> bool:
@@ -1080,14 +1442,26 @@ def fonte_catalogo(sysinfo: dict, devs: list[dict], limite: int = 150) -> str:
                 m = casados[0]
                 aceitos += 1
                 stats["aceitos"] += 1
-                d["cands"].append({
-                    "cid": f"CAT:{r['id']}", "source": "CAT", "source_name": "Microsoft Update Catalog",
-                    "title": r["title"], "version": det["version"] or r["version"], "date": r["date"],
-                    "size": r["size"], "match_id": m, "level": especificidade(m), "kind": "driver",
-                    "category": r["classif"], "products": r["products"], "uid": r["id"],
-                    "provider": det["provider"], "model": det["model"],
-                    "url": f"https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid={r['id']}",
-                })
+                d["cands"].append(
+                    {
+                        "cid": f"CAT:{r['id']}",
+                        "source": "CAT",
+                        "source_name": "Microsoft Update Catalog",
+                        "title": r["title"],
+                        "version": det["version"] or r["version"],
+                        "date": r["date"],
+                        "size": r["size"],
+                        "match_id": m,
+                        "level": especificidade(m),
+                        "kind": "driver",
+                        "category": r["classif"],
+                        "products": r["products"],
+                        "uid": r["id"],
+                        "provider": det["provider"],
+                        "model": det["model"],
+                        "url": f"https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid={r['id']}",
+                    }
+                )
                 if aceitos >= 2:
                     break
             if aceitos:
@@ -1095,9 +1469,11 @@ def fonte_catalogo(sysinfo: dict, devs: list[dict], limite: int = 150) -> str:
         _ = meus
 
     with cf.ThreadPoolExecutor(6) as ex:
-        list(ex.map(busca_dev, alvo))
-    return (f"ok - {len(alvo)} dispositivos, {stats['buscas']} buscas; {stats['aceitos']} pacotes confirmados "
-            f"pela lista oficial de Hardware IDs, {stats['rejeitados']} rejeitados (ID não confere ou genérico Microsoft)")
+        list(_map_no_contexto(ex, busca_dev, alvo))
+    return (
+        f"ok - {len(alvo)} dispositivos, {stats['buscas']} buscas; {stats['aceitos']} pacotes confirmados "
+        f"pela lista oficial de Hardware IDs, {stats['rejeitados']} rejeitados (ID não confere ou genérico Microsoft)"
+    )
 
 
 # --------------------------------------------------------------------------- análise
@@ -1141,8 +1517,14 @@ def _nivel_confianca(c: dict, peca: tuple[str, str] | None, pc_oem: str) -> int 
 
 def eh_firmware(d: dict) -> bool:
     """Firmware do sistema (UEFI/BIOS, Thunderbolt, EC...): o Windows Update o oferece como 'driver', mas é firmware."""
-    return d.get("bus") == "UEFI" or d.get("cls") == "FIRMWARE" or \
-        any(re.search(r"\bfirmware\b", f"{c.get('category')} {c.get('title')}", re.I) and c["source"] != "OEM" for c in d["cands"])
+    return (
+        d.get("bus") == "UEFI"
+        or d.get("cls") == "FIRMWARE"
+        or any(
+            re.search(r"\bfirmware\b", f"{c.get('category')} {c.get('title')}", re.I) and c["source"] != "OEM"
+            for c in d["cands"]
+        )
+    )
 
 
 def _avaliar_firmware(d: dict) -> None:
@@ -1167,8 +1549,10 @@ def avaliar(d: dict) -> None:
             # o site da AMD tem Adrenalin estável mais novo, e esta placa está na lista oficial dele: ele é o escolhido
             d["melhor"], d["alternativas"], d["instaveis"] = c, [x for x in d["cands"] if x is not c], 0
             d["fabricante_peca"], d["status"] = "AMD", "ATUALIZAR"
-            d["motivo"] = (f"Adrenalin instalado {rel.split('-')[0]} → {c['amd_version']} ({c['version']}) disponível no site da AMD; "
-                           "baixe e instale pela página oficial (botão 'Abrir site da AMD')")
+            d["motivo"] = (
+                f"Adrenalin instalado {rel.split('-')[0]} → {c['amd_version']} ({c['version']}) disponível no site da AMD; "
+                "baixe e instale pela página oficial (botão 'Abrir site da AMD')"
+            )
             d["alt_nova"] = None
             return
         d["cands"] = [x for x in d["cands"] if x["source"] != "AMD"]  # não é mais novo (ou não dá para comparar)
@@ -1191,11 +1575,22 @@ def avaliar(d: dict) -> None:
     # 1º quem garante que o driver é DESTA peça; dentro do mesmo nível, a versão estável mais nova
     # (pacote sem versão informada só vence se nenhum outro tiver versão: "sem versão" não é "a mais nova")
     vt = _versao_comparavel(d)
-    validos.sort(key=lambda c: (c["confianca"], not vt(c.get("version")), tuple(-x for x in vt(c.get("version"))),
-                                PRIORIDADE[c["source"]]))
+    validos.sort(
+        key=lambda c: (
+            c["confianca"],
+            not vt(c.get("version")),
+            tuple(-x for x in vt(c.get("version"))),
+            PRIORIDADE[c["source"]],
+        )
+    )
     d["melhor"] = validos[0] if validos else None
-    d["peca_fora_do_catalogo"] = bool(peca and pc_oem and d.get("oem_consultado") and d["bus"] in ("PCI", "USB", "HDAUDIO", "BTH")
-                                      and not any(c["source"] == "OEM" and c.get("level") == "exato" for c in d["cands"]))
+    d["peca_fora_do_catalogo"] = bool(
+        peca
+        and pc_oem
+        and d.get("oem_consultado")
+        and d["bus"] in ("PCI", "USB", "HDAUDIO", "BTH")
+        and not any(c["source"] == "OEM" and c.get("level") == "exato" for c in d["cands"])
+    )
     d["alternativas"] = [c for c in d["cands"] if c is not d["melhor"]]
     atual = d.get("ver")
     b = d["melhor"]
@@ -1203,14 +1598,20 @@ def avaliar(d: dict) -> None:
         d["status"] = "INSTALAR" if b else "SEM DRIVER"
         d["motivo"] = f"erro {d.get('err')} no Gerenciador de Dispositivos" if d.get("err") else "sem driver instalado"
         if d["bus"] in ("ROOT", "SWD") and not b:
-            d["motivo"] += " - componente de software do Windows (não é hardware); resolve por Windows Update/Recursos opcionais"
+            d["motivo"] += (
+                " - componente de software do Windows (não é hardware); resolve por Windows Update/Recursos opcionais"
+            )
     elif b is None:
         if d["inbox"] and d["cls"] in CLASSES_CRITICAS and not driver_de_classe(d):
             d["status"] = "GENÉRICO"
             d["motivo"] = "driver inbox da Microsoft e nenhuma fonte publica driver específico para este Hardware ID"
         else:
             d["status"] = "OK"
-            d["motivo"] = "driver de classe do Windows (correto para este tipo de dispositivo)" if d["inbox"] else "nenhuma versão mais nova nas fontes"
+            d["motivo"] = (
+                "driver de classe do Windows (correto para este tipo de dispositivo)"
+                if d["inbox"]
+                else "nenhuma versão mais nova nas fontes"
+            )
     else:
         c = vcmp(*map(_formato_comparavel(d), (b.get("version"), atual)))
         if d["inbox"]:
@@ -1221,21 +1622,32 @@ def avaliar(d: dict) -> None:
             d["motivo"] = "fonte não informa versão comparável"
         elif c > 0 and b.get("version_is_pkg"):
             d["status"] = "VERIFICAR"
-            d["motivo"] = (f"fabricante informa só a versão do pacote ({b.get('version')}), não a do driver "
-                           f"({atual}); confira nas notas antes de instalar")
+            d["motivo"] = (
+                f"fabricante informa só a versão do pacote ({b.get('version')}), não a do driver "
+                f"({atual}); confira nas notas antes de instalar"
+            )
         elif c > 0:
             d["status"] = "ATUALIZAR"
             d["motivo"] = f"{atual} → {b.get('version')}"
             if b["source"] != "OEM" and d.get("peca_fora_do_catalogo"):
-                d["motivo"] += (f" (peça não consta no catálogo do fabricante do PC — trocada ou opcional; "
-                                f"driver do fabricante da peça, {d['fabricante_peca']})")
-        elif (c < 0 and b["source"] == "OEM" and b.get("level") == "exato" and not b.get("version_is_pkg")
-              and d.get("cls") in CLASSES_VALIDADA_PELO_PC):
+                d["motivo"] += (
+                    f" (peça não consta no catálogo do fabricante do PC — trocada ou opcional; "
+                    f"driver do fabricante da peça, {d['fabricante_peca']})"
+                )
+        elif (
+            c < 0
+            and b["source"] == "OEM"
+            and b.get("level") == "exato"
+            and not b.get("version_is_pkg")
+            and d.get("cls") in CLASSES_VALIDADA_PELO_PC
+        ):
             # caso típico: o Windows Update pôs o driver genérico do fabricante da peça (Realtek) por cima do
             # adaptado pelo fabricante do PC; perde-se a afinação de alto-falante, microfone, Dolby, detecção do fone
             d["status"] = "SUBSTITUIR"
-            d["motivo"] = (f"instalado {atual} é o genérico do fabricante da peça; para {NOME_CLASSE.get(d['cls'], 'esta peça')} "
-                           f"o certo é o adaptado pelo fabricante do PC ({b.get('version')})")
+            d["motivo"] = (
+                f"instalado {atual} é o genérico do fabricante da peça; para {NOME_CLASSE.get(d['cls'], 'esta peça')} "
+                f"o certo é o adaptado pelo fabricante do PC ({b.get('version')})"
+            )
             b["voltar_versao"] = True
         else:
             d["status"] = "OK"
@@ -1243,8 +1655,13 @@ def avaliar(d: dict) -> None:
     # alternativa mais nova não validada pelo OEM
     if b and b["source"] == "OEM":
         fc = _formato_comparavel(d)
-        mais_novo = [a for a in d["alternativas"] if a["source"] != "OEM" and a.get("level") in ("exato", "fabricante")
-                     and vcmp(fc(a.get("version")), fc(b.get("version"))) == 1]
+        mais_novo = [
+            a
+            for a in d["alternativas"]
+            if a["source"] != "OEM"
+            and a.get("level") in ("exato", "fabricante")
+            and vcmp(fc(a.get("version")), fc(b.get("version"))) == 1
+        ]
         d["alt_nova"] = max(mais_novo, key=lambda a: vtuple(fc(a.get("version"))), default=None)
 
 
@@ -1259,8 +1676,16 @@ def fabricante(sysinfo: dict) -> str:
         return "dell"
     if m.startswith("HP") or "HEWLETT" in m:
         return "hp"
-    for chave, rx in (("asus", r"ASUS"), ("acer", r"ACER"), ("msi", r"MICRO-STAR|\bMSI\b"), ("gigabyte", r"GIGABYTE"),
-                      ("samsung", r"SAMSUNG"), ("microsoft", r"MICROSOFT CORPORATION"), ("avell", r"AVELL"), ("positivo", r"POSITIVO")):
+    for chave, rx in (
+        ("asus", r"ASUS"),
+        ("acer", r"ACER"),
+        ("msi", r"MICRO-STAR|\bMSI\b"),
+        ("gigabyte", r"GIGABYTE"),
+        ("samsung", r"SAMSUNG"),
+        ("microsoft", r"MICROSOFT CORPORATION"),
+        ("avell", r"AVELL"),
+        ("positivo", r"POSITIVO"),
+    ):
         if re.search(rx, m):
             return chave  # sem catálogo público: só serve para reconhecer pacotes da própria marca no Catálogo
     return ""
@@ -1274,17 +1699,32 @@ def links_oem(sysinfo: dict) -> list[tuple[str, str]]:
     f = fabricante(sysinfo)
     links = []
     if f == "lenovo":
-        links.append(("Suporte Lenovo do modelo", f"https://pcsupport.lenovo.com/products/{(sysinfo.get('model') or '')[:4]}/downloads"))
+        links.append(
+            (
+                "Suporte Lenovo do modelo",
+                f"https://pcsupport.lenovo.com/products/{(sysinfo.get('model') or '')[:4]}/downloads",
+            )
+        )
     elif f == "dell":
-        links.append(("Suporte Dell (pela etiqueta)", "https://www.dell.com/support/home/product-support/servicetag/"
-                      + urllib.parse.quote((sysinfo.get("serial") or "").strip()) + "/drivers"))
+        links.append(
+            (
+                "Suporte Dell (pela etiqueta)",
+                "https://www.dell.com/support/home/product-support/servicetag/"
+                + urllib.parse.quote((sysinfo.get("serial") or "").strip())
+                + "/drivers",
+            )
+        )
     elif f == "hp":
         links.append(("Suporte HP", "https://support.hp.com/drivers"))
     else:
         bb = f"{sysinfo.get('bbmfr') or ''} {sysinfo.get('bbproduct') or ''}".strip()
         if bb:
-            links.append((f"Placa-mãe: {bb} (busque no site do fabricante da placa)",
-                          "https://www.google.com/search?q=" + urllib.parse.quote(bb + " drivers support")))
+            links.append(
+                (
+                    f"Placa-mãe: {bb} (busque no site do fabricante da placa)",
+                    "https://www.google.com/search?q=" + urllib.parse.quote(bb + " drivers support"),
+                )
+            )
     return links
 
 
@@ -1293,8 +1733,10 @@ def scan(args) -> dict:
     OUT.mkdir(parents=True, exist_ok=True)
     log("[1/5] Lendo hardware (WMI/PnP)...")
     sysinfo, devs = inventario()
-    log(f"      {sysinfo.get('mfr')} {sysinfo.get('model')} | SKU {sysinfo.get('sku')} | placa {sysinfo.get('bbproduct')}"
-        f" | BIOS {sysinfo.get('bios')} | {sysinfo.get('os')} build {sysinfo.get('build')}.{sysinfo.get('ubr')}")
+    log(
+        f"      {sysinfo.get('mfr')} {sysinfo.get('model')} | SKU {sysinfo.get('sku')} | placa {sysinfo.get('bbproduct')}"
+        f" | BIOS {sysinfo.get('bios')} | {sysinfo.get('os')} build {sysinfo.get('build')}.{sysinfo.get('ubr')}"
+    )
     log(f"      {len(devs)} dispositivos físicos")
     fontes = {}
     sistema: list[dict] = []
@@ -1307,7 +1749,9 @@ def scan(args) -> dict:
         except Exception as e:
             fontes["OEM " + f.upper()] = f"falhou: {e}"
     else:
-        fontes["OEM"] = "fabricante sem catálogo público (PC montado ou marca não suportada) - usando WU e Catálogo por Hardware ID"
+        fontes["OEM"] = (
+            "fabricante sem catálogo público (PC montado ou marca não suportada) - usando WU e Catálogo por Hardware ID"
+        )
     log("      " + list(fontes.values())[-1])
     log("[3/5] Windows Update (só busca, nada é instalado)...")
     if not args.sem_wu:
@@ -1343,14 +1787,21 @@ def scan(args) -> dict:
         d["pc_oem"], d["oem_consultado"] = f, oem_ok
         avaliar(d)
     devs.sort(key=lambda d: (ORDEM[d["status"]], d["cls"], d["name"]))
-    estado = {"gerado": dt.datetime.now().isoformat(timespec="seconds"), "versao": VERSION, "system": sysinfo,
-              "fontes": fontes, "devices": devs, "sistema": sistema, "links": links_oem(sysinfo),
-              "duracao_s": round(time.time() - t0, 1)}
+    estado = {
+        "gerado": dt.datetime.now().isoformat(timespec="seconds"),
+        "versao": VERSION,
+        "system": sysinfo,
+        "fontes": fontes,
+        "devices": devs,
+        "sistema": sistema,
+        "links": links_oem(sysinfo),
+        "duracao_s": round(time.time() - t0, 1),
+    }
     OUT.mkdir(parents=True, exist_ok=True)
     rel = OUT / f"relatorio_{(sysinfo.get('computer') or 'pc')}_{dt.datetime.now():%Y%m%d_%H%M}.html"
     estado["relatorio"] = str(rel)
-    STATE.write_text(json.dumps(estado, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    rel.write_text(relatorio_html(estado), encoding="utf-8")
+    _texto_atomico(STATE, json.dumps(estado, ensure_ascii=False, indent=1, default=str))
+    _texto_atomico(rel, relatorio_html(estado))
     resumo_console(estado)
     log(f"\nRelatório: {rel}\nEstado:    {STATE}")
     if not args.nao_abrir:
@@ -1366,8 +1817,10 @@ def resumo_console(e: dict) -> None:
     acao = [d for d in e["devices"] if d["status"] in ("SEM DRIVER", "INSTALAR", "SUBSTITUIR", "ATUALIZAR", "GENÉRICO")]
     for d in acao:
         b = d.get("melhor")
-        log(f"  [{d['status']:<10}] {d['name'][:55]:<55} {d.get('ver') or '-':>16} -> "
-            f"{(b or {}).get('version') or '-':<16} {(b or {}).get('cid', '')}")
+        log(
+            f"  [{d['status']:<10}] {d['name'][:55]:<55} {d.get('ver') or '-':>16} -> "
+            f"{(b or {}).get('version') or '-':<16} {(b or {}).get('cid', '')}"
+        )
     for s in e["sistema"]:
         if s.get("status") == "ATUALIZAR":
             log(f"  [FIRMWARE  ] {s['title'][:55]:<55} -> {s.get('version')}  {s['cid']}")
@@ -1385,8 +1838,10 @@ def relatorio_html(e: dict) -> str:
     cont: dict[str, int] = {}
     for d in e["devices"]:
         cont[d["status"]] = cont.get(d["status"], 0) + 1
-    cards = "".join(f'<div class="card st-{_e(k).replace(" ", "")}"><b>{v}</b><span>{_e(k)}</span></div>'
-                    for k, v in sorted(cont.items(), key=lambda x: ORDEM[x[0]]))
+    cards = "".join(
+        f'<div class="card st-{_e(k).replace(" ", "")}"><b>{v}</b><span>{_e(k)}</span></div>'
+        for k, v in sorted(cont.items(), key=lambda x: ORDEM[x[0]])
+    )
     fontes = "".join(f"<li><b>{_e(k)}</b>: {_e(v)}</li>" for k, v in e["fontes"].items())
     links = "".join(f'<li><a href="{_e(u)}" target="_blank" rel="noopener">{_e(t)}</a></li>' for t, u in e["links"])
 
@@ -1395,10 +1850,12 @@ def relatorio_html(e: dict) -> str:
             return '<span class="mut">—</span>'
         lvl = {"exato": "HWID exato", "modelo": "modelo", "chip": "só chip"}.get(c.get("level"), c.get("level"))
         link = f' <a href="{_e(c.get("url"))}" target="_blank" rel="noopener">abrir</a>' if c.get("url") else ""
-        prov = f' · driver de {_e(c["provider"])}' if c.get("provider") and c["source"] != "OEM" else ""
-        return (f'<div class="{"best" if principal else "alt"}"><span class="src src-{_e(c["source"])}">{_e(c["source_name"])}{prov}</span> '
-                f'<b>{_e(c.get("version") or c.get("pkg_version") or "?")}</b> <span class="mut">{_e(c.get("date"))} · {_e(lvl)}</span><br>'
-                f'{_e(c.get("title"))}{link}<br><code>{_e(c["cid"])}</code></div>')
+        prov = f" · driver de {_e(c['provider'])}" if c.get("provider") and c["source"] != "OEM" else ""
+        return (
+            f'<div class="{"best" if principal else "alt"}"><span class="src src-{_e(c["source"])}">{_e(c["source_name"])}{prov}</span> '
+            f'<b>{_e(c.get("version") or c.get("pkg_version") or "?")}</b> <span class="mut">{_e(c.get("date"))} · {_e(lvl)}</span><br>'
+            f"{_e(c.get('title'))}{link}<br><code>{_e(c['cid'])}</code></div>"
+        )
 
     linhas = []
     for d in e["devices"]:
@@ -1406,8 +1863,10 @@ def relatorio_html(e: dict) -> str:
         alt_html = "".join(cand_html(a) for a in alts[:4])
         extra = ""
         if d.get("peca_fora_do_catalogo"):
-            extra += (f'<div class="warn">Peça não consta no catálogo do fabricante do PC (trocada ou opcional): '
-                      f'vale o driver do fabricante da peça ({_e(d.get("fabricante_peca"))}).</div>')
+            extra += (
+                f'<div class="warn">Peça não consta no catálogo do fabricante do PC (trocada ou opcional): '
+                f"vale o driver do fabricante da peça ({_e(d.get('fabricante_peca'))}).</div>"
+            )
         if d.get("instaveis"):
             extra += f'<div class="mut">{d["instaveis"]} versão(ões) beta/preview descartada(s).</div>'
         if d.get("alt_nova"):
@@ -1416,22 +1875,24 @@ def relatorio_html(e: dict) -> str:
             f'<tr class="row st-{_e(d["status"]).replace(" ", "")}" data-st="{_e(d["status"])}">'
             f'<td><span class="pill st-{_e(d["status"]).replace(" ", "")}">{_e(d["status"])}</span></td>'
             f'<td><b>{_e(d["name"])}</b><br><span class="mut">{_e(d["cls"])} · {_e(d.get("mfr"))}'
-            f'{" · peça: " + _e(d["fabricante_peca"]) if d.get("fabricante_peca") else ""}</span>'
-            f'<details><summary>Hardware IDs</summary><code>{"<br>".join(_e(h) for h in d["hwids"][:6])}</code></details></td>'
+            f"{' · peça: ' + _e(d['fabricante_peca']) if d.get('fabricante_peca') else ''}</span>"
+            f"<details><summary>Hardware IDs</summary><code>{'<br>'.join(_e(h) for h in d['hwids'][:6])}</code></details></td>"
             f'<td>{_e(d.get("ver") or "—")}<br><span class="mut">{_e(d.get("date"))} · {_e(d.get("provider"))}<br>{_e(d.get("inf"))}'
-            f'{" (inbox)" if d.get("inbox") else ""}</span></td>'
-            f'<td>{cand_html(d.get("melhor"), True)}{extra}'
-            f'{"<details><summary>" + str(len(alts)) + " outras fontes</summary>" + alt_html + "</details>" if alts else ""}</td>'
-            f'<td class="mut">{_e(d.get("motivo"))}</td></tr>')
+            f"{' (inbox)' if d.get('inbox') else ''}</span></td>"
+            f"<td>{cand_html(d.get('melhor'), True)}{extra}"
+            f"{'<details><summary>' + str(len(alts)) + ' outras fontes</summary>' + alt_html + '</details>' if alts else ''}</td>"
+            f'<td class="mut">{_e(d.get("motivo"))}</td></tr>'
+        )
     sist = "".join(
         f'<tr><td><span class="pill st-{_e(x.get("status"))}">{_e(x.get("status"))}</span></td><td>{_e(x["title"])}<br>'
         f'<span class="mut">{_e(x.get("category"))}</span></td><td>{_e(x.get("version") or x.get("pkg_version"))}<br>'
         f'<span class="mut">{_e(x.get("date"))}</span></td><td><a href="{_e(x.get("url"))}" target="_blank" rel="noopener">pacote</a>'
-        f'{" · <a href=" + chr(34) + _e(x.get("readme")) + chr(34) + " target=_blank rel=noopener>notas</a>" if x.get("readme") else ""}'
+        f"{' · <a href=' + chr(34) + _e(x.get('readme')) + chr(34) + ' target=_blank rel=noopener>notas</a>' if x.get('readme') else ''}"
         f'<br><code>{_e(x["cid"])}</code></td><td class="mut">{_e(x.get("note"))}</td></tr>'
-        for x in e["sistema"])
+        for x in e["sistema"]
+    )
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Drivers - {_e(s.get('computer'))}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Drivers - {_e(s.get("computer"))}</title>
 <style>
 :root{{--bg:#f6f7f9;--fg:#1b1f24;--mut:#667085;--card:#fff;--line:#e3e6ea;--acc:#2457d6;
 --red:#c62828;--ora:#d9730d;--yel:#a67c00;--grn:#2e7d32;--blu:#2457d6;--gry:#667085}}
@@ -1457,13 +1918,13 @@ th{{font-size:12px;color:var(--mut);font-weight:600}}.pill{{display:inline-block
 .warn{{font-size:12px;color:var(--ora);margin-top:4px}}details summary{{cursor:pointer;font-size:12px;color:var(--mut)}}
 .flt{{margin:8px 0}}.flt label{{margin-right:12px;font-size:13px}}
 </style></head><body><main>
-<h1>Relatório de drivers — {_e(s.get('mfr'))} {_e(s.get('model'))}</h1>
-<div class="mut">Gerado em {_e(e['gerado'])} · DriverPrecision {_e(e['versao'])} · {e['duracao_s']} s</div>
+<h1>Relatório de drivers — {_e(s.get("mfr"))} {_e(s.get("model"))}</h1>
+<div class="mut">Gerado em {_e(e["gerado"])} · DriverPrecision {_e(e["versao"])} · {e["duracao_s"]} s</div>
 <div class="grid" style="margin-top:14px">
-<div class="box"><b>Sistema</b><ul><li>Fabricante/Modelo: {_e(s.get('mfr'))} {_e(s.get('model'))}</li>
-<li>SKU: {_e(s.get('sku'))} · Família: {_e(s.get('family'))} {_e(s.get('version'))}</li>
-<li>Placa-mãe: {_e(s.get('bbmfr'))} {_e(s.get('bbproduct'))}</li><li>BIOS: {_e(s.get('bios'))}</li>
-<li>{_e(s.get('os'))} {_e(s.get('display'))} · build {_e(s.get('build'))}.{_e(s.get('ubr'))} · {_e(s.get('arch'))}</li></ul></div>
+<div class="box"><b>Sistema</b><ul><li>Fabricante/Modelo: {_e(s.get("mfr"))} {_e(s.get("model"))}</li>
+<li>SKU: {_e(s.get("sku"))} · Família: {_e(s.get("family"))} {_e(s.get("version"))}</li>
+<li>Placa-mãe: {_e(s.get("bbmfr"))} {_e(s.get("bbproduct"))}</li><li>BIOS: {_e(s.get("bios"))}</li>
+<li>{_e(s.get("os"))} {_e(s.get("display"))} · build {_e(s.get("build"))}.{_e(s.get("ubr"))} · {_e(s.get("arch"))}</li></ul></div>
 <div class="box"><b>Fontes consultadas</b><ul>{fontes}</ul></div>
 <div class="box"><b>Suporte do fabricante</b><ul>{links or '<li class="mut">—</li>'}</ul>
 <div class="mut">Regras: 1) driver do fabricante DA PEÇA — o do fabricante do PC só quando o catálogo dele lista
@@ -1474,7 +1935,7 @@ descartados); 3) entre os válidos, a versão estável mais nova.</div></div>
 <div class="flt"><label><input type="checkbox" id="soAcao" checked> mostrar só o que exige ação</label></div>
 <h2>Dispositivos</h2>
 <div class="tw"><table><thead><tr><th>Status</th><th>Dispositivo</th><th>Instalado</th><th>Driver correto encontrado</th><th>Motivo</th></tr></thead>
-<tbody id="tb">{''.join(linhas)}</tbody></table></div>
+<tbody id="tb">{"".join(linhas)}</tbody></table></div>
 <h2>BIOS, firmware e pacotes do modelo sem Hardware ID</h2>
 <div class="tw"><table><thead><tr><th>Status</th><th>Pacote</th><th>Versão</th><th>Download</th><th>Obs.</th></tr></thead>
 <tbody>{sist or '<tr><td colspan=5 class="mut">Nenhum.</td></tr>'}</tbody></table></div>
@@ -1498,7 +1959,7 @@ def carregar_estado() -> dict:
 
 
 def achar_cands(e: dict, ids: list[str]) -> list[dict]:
-    todos = {}
+    todos: dict[str, dict] = {}
     for d in e["devices"]:
         for c in d["cands"]:
             todos.setdefault(c["cid"].upper(), c)
@@ -1514,16 +1975,23 @@ def achar_cands(e: dict, ids: list[str]) -> list[dict]:
 
 
 def assinatura(p: Path) -> tuple[str, str]:
-    ps = (f"$s=Get-AuthenticodeSignature -LiteralPath '{str(p).replace(chr(39), chr(39) * 2)}';"
-          "[pscustomobject]@{st=[string]$s.Status;sub=$s.SignerCertificate.Subject}|ConvertTo-Json -Compress")
+    ps = (
+        f"$s=Get-AuthenticodeSignature -LiteralPath '{str(p).replace(chr(39), chr(39) * 2)}';"
+        "[pscustomobject]@{st=[string]$s.Status;sub=$s.SignerCertificate.Subject}|ConvertTo-Json -Compress"
+    )
     r = json.loads(powershell(ps, 120))
     return r.get("st") or "", r.get("sub") or ""
 
 
 def url_download_catalogo(uid: str) -> str:
-    body = urllib.parse.urlencode({"updateIDs": json.dumps([{"size": 0, "languages": "", "uidInfo": uid, "updateID": uid}])}).encode()
-    t = http_get("https://www.catalog.update.microsoft.com/DownloadDialog.aspx", data=body,
-                 headers={"Content-Type": "application/x-www-form-urlencoded"}).decode("utf-8", "replace")
+    body = urllib.parse.urlencode(
+        {"updateIDs": json.dumps([{"size": 0, "languages": "", "uidInfo": uid, "updateID": uid}])}
+    ).encode()
+    t = http_get(
+        "https://www.catalog.update.microsoft.com/DownloadDialog.aspx",
+        data=body,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    ).decode("utf-8", "replace")
     urls = re.findall(r"\.url\s*=\s*'([^']+)'", t)
     if not urls:
         raise RuntimeError("Catálogo não retornou link de download")
@@ -1539,12 +2007,16 @@ def baixar_um(c: dict) -> Path | None:
     url = url_download_catalogo(c["uid"]) if c["source"] == "CAT" else c["url"]
     dest = OUT / "drivers" / re.sub(r"[^\w.-]", "_", c["cid"])
     dest.mkdir(parents=True, exist_ok=True)
-    arq = dest / (c.get("file") or url.rsplit("/", 1)[-1].split("?")[0])
+    nome = c.get("file") or url.rsplit("/", 1)[-1].split("?")[0]
+    if not nome or nome in (".", "..") or re.search(r"[/\\]", nome) or re.match(r"^[A-Za-z]:", nome):
+        raise RuntimeError("catálogo não informa um nome de arquivo válido")
+    arq = dest / nome
+    if arq.resolve().parent != dest.resolve() or arq.is_symlink():
+        raise RuntimeError("caminho do download fora da pasta de destino")
     if not arq.exists():
         log(f"  baixando {url}")
         tmp = arq.with_suffix(arq.suffix + ".part")
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=120) as r, tmp.open("wb") as f:
+        with urlopen_seguro(url, timeout=120, headers={"User-Agent": UA}) as r, tmp.open("wb") as f:
             shutil.copyfileobj(r, f, 1 << 20)
         tmp.replace(arq)
     if c.get("sha256"):
@@ -1564,9 +2036,13 @@ def baixar_um(c: dict) -> Path | None:
         tam = arq.stat().st_size
         cab = arq.read_bytes()[:2] if tam else b""
         arq.unlink(missing_ok=True)  # arquivo recusado não fica no disco
-        tipo = "não é um programa (o servidor devolveu outra coisa)" if cab != b"MZ" else "programa sem assinatura válida"
+        tipo = (
+            "não é um programa (o servidor devolveu outra coisa)" if cab != b"MZ" else "programa sem assinatura válida"
+        )
         raise RuntimeError(f"assinatura digital inválida ({st}; {tam / 1e6:.1f} MB; {tipo}) - arquivo apagado")
-    if c.get("signer") and c["signer"].lower() not in sub.lower():  # ex.: driver do site da NVIDIA tem de ser assinado pela NVIDIA
+    if (
+        c.get("signer") and c["signer"].lower() not in sub.lower()
+    ):  # ex.: driver do site da NVIDIA tem de ser assinado pela NVIDIA
         arq.unlink(missing_ok=True)
         raise RuntimeError(f"assinado por '{sub}', não por {c['signer']} - arquivo apagado")
     log(f"  Assinatura válida: {sub}")
@@ -1605,13 +2081,73 @@ RC_OK = {0, 3010, 1641}
 RC_REBOOT = {3010, 1641}
 
 
-def _run(cmd, cwd: Path, timeout: int = 3600) -> int:
-    r = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True,
-                       timeout=timeout, creationflags=NO_WINDOW)
+def _run(cmd: list[str], cwd: Path, timeout: int = 3600) -> int:
+    # Só lista: no Windows uma string iria direto ao CreateProcess sem validação dos argumentos.
+    if isinstance(cmd, str):
+        raise TypeError("comando precisa ser uma lista de argumentos")
+    r = subprocess.run(cmd, cwd=cwd, shell=False, capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
     saida = _dec(r.stdout) + _dec(r.stderr)
     if saida.strip():
         log("  " + saida.strip()[-800:])
     return r.returncode
+
+
+_EXES_SISTEMA = {"msiexec", "pnputil"}  # aceitos fora do pacote (com ou sem .exe), e só a partir do System32
+
+
+def _exe_sistema(nome: str) -> Path:
+    return (
+        Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        / "System32"
+        / (nome if nome.lower().endswith(".exe") else nome + ".exe")
+    )
+
+
+def _argv_seguro(cmd: str, pasta: Path) -> list[str]:
+    """Transforma a linha de comando do descritor (ExtractCommand / Install-Cmdline) em argv, sem shell.
+
+    Aceita só: executável + argumentos. Recusa a sintaxe do cmd.exe (& | < > ^, quebras de linha), variáveis
+    de ambiente outras que %PACKAGEPATH% e executáveis fora do pacote (exceto msiexec/pnputil do System32).
+    Um executável dentro do pacote precisa ter assinatura Authenticode válida.
+    """
+    if re.search(r"[&|<>^\r\n]", cmd):
+        raise RuntimeError("comando do catálogo contém sintaxe de shell não permitida")
+    if cmd.count('"') % 2:
+        raise RuntimeError("comando do catálogo com aspas desbalanceadas")
+    for var in re.findall(r"%([^%]*)%", cmd):
+        if var != "PACKAGEPATH":
+            raise RuntimeError(f"variável de ambiente não permitida no comando do catálogo: %{var}%")
+    # cada item é um argumento; trecho entre aspas pode ter espaços (ex.: /DIR="%PACKAGEPATH%\pasta com espaço")
+    argv = [
+        re.sub(r'"([^"]*)"', r"\1", m.group(0)).replace("%PACKAGEPATH%", str(pasta))
+        for m in re.finditer(r'(?:[^\s"]|"[^"]*")+', cmd)
+    ]
+    argv = [a for a in argv if a != ""]
+    if not argv:
+        raise RuntimeError("comando do catálogo vazio")
+    # separador do Windows vale em qualquer sistema (o catálogo usa "\")
+    exe = Path(argv[0].replace("\\", os.sep))
+    raiz = pasta.resolve()
+    base = exe.name.lower().removesuffix(".exe")
+    if not exe.is_absolute() and len(exe.parts) == 1 and base in _EXES_SISTEMA:
+        exe = _exe_sistema(base)
+    elif not exe.is_absolute():
+        exe = pasta / exe
+    exe = exe.resolve()
+    do_sistema = (
+        exe.name.lower().removesuffix(".exe") in _EXES_SISTEMA and exe.parent == _exe_sistema(exe.name).resolve().parent
+    )
+    if not do_sistema:
+        if not exe.is_relative_to(raiz):
+            raise RuntimeError("executável do catálogo fora da pasta do pacote")
+        if exe.suffix.lower() != ".exe":
+            raise RuntimeError(f"tipo de arquivo não permitido como executável: {exe.suffix or '(sem extensão)'}")
+        if not exe.is_file():
+            raise RuntimeError(f"executável do catálogo não existe no pacote: {exe.name}")
+        estado, _ = assinatura(exe)
+        if estado != "Valid":
+            raise RuntimeError(f"executável extraído sem assinatura válida ({estado or 'indeterminada'}): {exe.name}")
+    return [str(exe), *argv[1:]]
 
 
 def instalar_um(c: dict) -> tuple[bool, bool, str]:
@@ -1623,10 +2159,11 @@ def instalar_um(c: dict) -> tuple[bool, bool, str]:
     if c["source"] == "WU":
         out = powershell(PS_WU_INSTALL.replace("%IDS%", "'" + c["cid"].split(":", 1)[1] + "'"), 3600)
         m = re.search(r"resultado=(\d+) reboot=(\w+)", out or "")
-        ok = bool(m) and m.group(1) in ("2", "3")  # 2=sucesso, 3=sucesso com erros
-        return ok, bool(m) and m.group(2).lower() == "true", "Windows Update: " + (out or "sem resposta")
+        ok = m is not None and m.group(1) in ("2", "3")  # 2=sucesso, 3=sucesso com erros
+        return ok, m is not None and m.group(2).lower() == "true", "Windows Update: " + (out or "sem resposta")
     arq = baixar_um(c)
-    assert arq
+    if arq is None:
+        return False, False, "fonte sem download direto"
     pasta = arq.parent
     if c["source"] == "NV":  # instalador oficial da NVIDIA, modo silencioso, sem reiniciar
         rc = _run([str(arq), "-s", "-noreboot", "-noeula"], pasta, 3600)
@@ -1636,32 +2173,32 @@ def instalar_um(c: dict) -> tuple[bool, bool, str]:
         expand_cab(arq, x)
         if not list(x.rglob("*.inf")):
             return False, False, "pacote do Catalog sem .inf"
-        rc = _run(["pnputil.exe", "/add-driver", str(x / "*.inf"), "/subdirs", "/install"], pasta)
+        rc = _run([str(_exe_sistema("pnputil.exe")), "/add-driver", str(x / "*.inf"), "/subdirs", "/install"], pasta)
         if rc == 259:
             return False, False, "o Windows manteve o driver atual (já é igual ou melhor que o do pacote)"
         return rc in RC_OK, rc in RC_REBOOT, f"pnputil código {rc}"
     if c["cid"].startswith("LEN:"):
-        # os comandos da Lenovo usam %PACKAGEPATH% sem aspas: caminho com espaço (nome do usuário) quebraria
-        pp = caminho_curto(pasta)
+        # os comandos da Lenovo são do descritor: viram argv sem shell, com executável confinado ao pacote
         if c.get("extract"):
-            _run(c["extract"].replace("%PACKAGEPATH%", pp), pasta)
-        cmd = (c.get("install") or "").replace("%PACKAGEPATH%", pp)
+            _run(_argv_seguro(c["extract"], pasta), pasta)
+        cmd = _argv_seguro(c.get("install") or "", pasta)
         oks = {int(x) for x in re.findall(r"-?\d+", c.get("install_rc") or "0")} | RC_OK
     elif c["cid"].startswith("DELL:"):
-        cmd, oks = f'"{arq}" /s /l="{pasta / "dup.log"}"', {0, 2} | RC_OK
+        cmd, oks = [str(arq), "/s", f"/l={pasta / 'dup.log'}"], {0, 2} | RC_OK
     else:  # HP softpaq
-        cmd, oks = f'"{arq}" /s', RC_OK
-    if not cmd:
-        return False, False, "descritor sem comando de instalação"
-    log(f"  executando: {cmd}")
+        cmd, oks = [str(arq), "/s"], RC_OK
+    log("  executando: " + " ".join(cmd))
     rc = _run(cmd, pasta)
     return rc in oks, rc in RC_REBOOT or (c["cid"].startswith("DELL:") and rc == 2), f"código de saída {rc}"
 
 
 def ponto_restauracao() -> tuple[bool, str]:
     try:
-        out = powershell("$ErrorActionPreference='Stop';Checkpoint-Computer -Description 'DriverPrecision' "
-                         "-RestorePointType MODIFY_SETTINGS; 'ok'", 600)
+        out = powershell(
+            "$ErrorActionPreference='Stop';Checkpoint-Computer -Description 'DriverPrecision' "
+            "-RestorePointType MODIFY_SETTINGS; 'ok'",
+            600,
+        )
         return "ok" in (out or ""), out or ""
     except Exception as ex:
         return False, str(ex).split(" At line:")[0][:300]
@@ -1669,9 +2206,16 @@ def ponto_restauracao() -> tuple[bool, str]:
 
 def avisos_site_fabricante(e: dict) -> list[dict]:
     """Drivers mais novos que só o site do fabricante entrega (ex.: AMD): aviso com a página oficial."""
-    return [{"peca": d["name"], "versao": d["melhor"].get("amd_version") or d["melhor"].get("version"),
-             "fabricante": d["melhor"].get("provider"), "pagina": d["melhor"]["pagina"]}
-            for d in e.get("devices") or [] if d.get("status") == "ATUALIZAR" and (d.get("melhor") or {}).get("pagina")]
+    return [
+        {
+            "peca": d["name"],
+            "versao": d["melhor"].get("amd_version") or d["melhor"].get("version"),
+            "fabricante": d["melhor"].get("provider"),
+            "pagina": d["melhor"]["pagina"],
+        }
+        for d in e.get("devices") or []
+        if d.get("status") == "ATUALIZAR" and (d.get("melhor") or {}).get("pagina")
+    ]
 
 
 def recomendados(e: dict) -> list[tuple[dict, dict]]:
@@ -1694,8 +2238,11 @@ def recomendados(e: dict) -> list[tuple[dict, dict]]:
 
 
 def versao_instalada(instance_id: str) -> str:
-    ps = ("(Get-PnpDeviceProperty -InstanceId '" + instance_id.replace("'", "''") +
-          "' -KeyName DEVPKEY_Device_DriverVersion -ErrorAction Stop).Data")
+    ps = (
+        "(Get-PnpDeviceProperty -InstanceId '"
+        + instance_id.replace("'", "''")
+        + "' -KeyName DEVPKEY_Device_DriverVersion -ErrorAction Stop).Data"
+    )
     try:
         return powershell(ps, 60).strip().splitlines()[-1].strip()
     except Exception:
@@ -1709,17 +2256,26 @@ def conferir_versao(c: dict, msg: str) -> tuple[bool, str]:
     if agora and vcmp(f(agora), f(c.get("version"))) == 0:
         return True, msg + f" (conferido: {agora})"
     if c.get("source") == "NV":
-        return False, (f"o driver de vídeo continua {nv_de_windows(agora) or '?'}: o instalador da NVIDIA não concluiu a troca "
-                       f"para {c.get('nv_version')}. Reinicie e verifique de novo; se continuar, instale pelo nvidia.com.")
-    return False, (f"o Windows manteve o driver {agora or '?'} em vez do {c.get('version')} do fabricante do PC. "
-                   "Para trocar: Gerenciador de Dispositivos > o aparelho > Desinstalar dispositivo (marque 'Tentar remover "
-                   "o driver') e rode a instalação de novo. Ligue também o ajuste 'Windows Update não troca drivers' "
-                   "para ele não voltar.")
+        return False, (
+            f"o driver de vídeo continua {nv_de_windows(agora) or '?'}: o instalador da NVIDIA não concluiu a troca "
+            f"para {c.get('nv_version')}. Reinicie e verifique de novo; se continuar, instale pelo nvidia.com."
+        )
+    return False, (
+        f"o Windows manteve o driver {agora or '?'} em vez do {c.get('version')} do fabricante do PC. "
+        "Para trocar: Gerenciador de Dispositivos > o aparelho > Desinstalar dispositivo (marque 'Tentar remover "
+        "o driver') e rode a instalação de novo. Ligue também o ajuste 'Windows Update não troca drivers' "
+        "para ele não voltar."
+    )
 
 
 def instalar_lista(cs: list[dict], progresso=None) -> dict:
     """Instala em sequência, sem perguntas (quem chama já confirmou). Devolve resumo."""
-    res = {"ok": [], "falha": [], "reboot": False}
+    with trabalho_exclusivo():
+        return _instalar_lista(cs, progresso)
+
+
+def _instalar_lista(cs: list[dict], progresso=None) -> dict:
+    res: dict = {"ok": [], "falha": [], "reboot": False}
     for n, c in enumerate(cs, 1):
         if progresso:
             progresso(n, len(cs), c)
@@ -1763,29 +2319,38 @@ def cmd_instalar(args) -> None:
     ok, msg = ponto_restauracao()
     log("  " + ("criado" if ok else f"não foi possível: {msg}"))
     if not ok:
-        log("  Sugestão: a Proteção do sistema parece desligada. Para ter como voltar atrás, ligue em "
-            "Painel de Controle > Sistema > Proteção do sistema (o programa não muda essa configuração).")
+        log(
+            "  Sugestão: a Proteção do sistema parece desligada. Para ter como voltar atrás, ligue em "
+            "Painel de Controle > Sistema > Proteção do sistema (o programa não muda essa configuração)."
+        )
     if not ok and not args.sim and not confirma("Continuar sem ponto de restauração? (SIM/não): "):
         sys.exit("Cancelado.")
     r = instalar_lista(cs)
-    log(f"\nConcluído: {len(r['ok'])} instalados, {len(r['falha'])} com falha."
-        + (" Reinicie o computador." if r["reboot"] else ""))
+    log(
+        f"\nConcluído: {len(r['ok'])} instalados, {len(r['falha'])} com falha."
+        + (" Reinicie o computador." if r["reboot"] else "")
+    )
 
 
 # --------------------------------------------------------------------------- main
 
 
 def main() -> None:
-    if os.name != "nt":
+    argv = [x for x in sys.argv[1:] if x != "--sem-elevar"]  # marcador interno da reabertura via UAC
+    if os.name != "nt" and "--version" not in argv:  # --version responde em qualquer sistema (scripts, CI)
         sys.exit("Somente Windows.")
-    ap = argparse.ArgumentParser(prog="driverprecision", description="Identifica o hardware e localiza o driver correto.")
+    ap = argparse.ArgumentParser(
+        prog="driverprecision", description="Identifica o hardware e localiza o driver correto."
+    )
     ap.add_argument("--version", action="version", version=f"DriverPrecision {VERSION}")
     sub = ap.add_subparsers(dest="cmd")
     s = sub.add_parser("scan", help="inventário + busca nas fontes + relatório (somente leitura)")
     s.add_argument("--sem-oem", action="store_true")
     s.add_argument("--sem-wu", action="store_true")
     s.add_argument("--sem-catalogo", action="store_true")
-    s.add_argument("--sem-fabricantes", action="store_true", help="não consultar sites dos fabricantes de peças (NVIDIA)")
+    s.add_argument(
+        "--sem-fabricantes", action="store_true", help="não consultar sites dos fabricantes de peças (NVIDIA)"
+    )
     s.add_argument("--nao-abrir", action="store_true", help="não abrir o relatório ao final")
     b = sub.add_parser("baixar", help="baixa e valida (hash + assinatura) sem instalar")
     b.add_argument("ids", nargs="+")
@@ -1793,11 +2358,11 @@ def main() -> None:
     i.add_argument("ids", nargs="*")
     i.add_argument("--sim", action="store_true", help="não perguntar (para uso em script)")
     sub.add_parser("auto", help="verifica, baixa e instala os recomendados sem perguntas (admin)")
-    argv = [x for x in sys.argv[1:] if x != "--sem-elevar"]  # marcador interno da reabertura via UAC
     a = ap.parse_args(argv)
     if a.cmd is None:
         # sem argumentos (duplo clique): interface gráfica para usuário comum
         from driverprecision_gui import run_gui
+
         run_gui()
     elif a.cmd == "scan":
         scan(a)
@@ -1813,4 +2378,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (
+        RuntimeError
+    ) as ex:  # erro do programa (fonte, backup, comando, operação em andamento): mensagem, sem traceback
+        sys.exit(f"Erro: {ex}")

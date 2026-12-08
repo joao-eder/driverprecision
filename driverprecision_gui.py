@@ -4,9 +4,11 @@ Interface gráfica do DriverPrecision para usuário comum.
 Fluxo: [Verificar agora] -> lista do que foi encontrado (já marcado) -> [Instalar] -> pronto.
 Tudo o que é técnico fica no relatório e em "Detalhes".
 """
+
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import os
 import queue
@@ -48,28 +50,43 @@ class App:
         topo = ttk.Frame(parent, padding=(28, 24, 28, 4))
         topo.pack(fill="x")
         ttk.Label(topo, text="Drivers do seu computador", style="Titulo.TLabel").pack(anchor="w")
-        sub = ttk.Label(topo, text="Encontra e instala o driver certo de cada peça, direto do fabricante. "
-                                   "Nada de driver genérico.", style="Sub.TLabel", wraplength=820, justify="left")
+        sub = ttk.Label(
+            topo,
+            text="Encontra e instala o driver certo de cada peça, direto do fabricante. Nada de driver genérico.",
+            style="Sub.TLabel",
+            wraplength=820,
+            justify="left",
+        )
         sub.pack(anchor="w")
 
         self.corpo = ttk.Frame(parent, padding=(28, 12))
         self.corpo.pack(fill="both", expand=True)
 
-        self.msg = ttk.Label(self.corpo, text="Clique em Verificar agora. Leva de 1 a 3 minutos.",
-                             style="Msg.TLabel", wraplength=820, justify="left")
+        self.msg = ttk.Label(
+            self.corpo,
+            text="Clique em Verificar agora. Leva de 1 a 3 minutos.",
+            style="Msg.TLabel",
+            wraplength=820,
+            justify="left",
+        )
         self.msg.pack(anchor="w", pady=(0, 8))
         self.passo = ttk.Label(self.corpo, text="", style="Sub.TLabel")
         self.passo.pack(anchor="w")
         self.barra = ttk.Progressbar(self.corpo, mode="indeterminate")
 
         self.barra_sel = tema.barra_selecao(self.corpo, self.marcar_todos, self.desmarcar_todos)
-        self.lista_frame, self.tree = tema.lista(self.corpo, columns=("sel", "disp", "atual", "novo", "fonte"),
-                                                 show="headings", selectmode="none")
-        for col, txt, w, anc in (("sel", "", 36, "center"), ("disp", "Peça do computador", 200, "w"),
-                                 ("atual", "Versão atual", 115, "w"), ("novo", "Nova versão", 115, "w"),
-                                 ("fonte", "Driver de", 130, "w")):
+        self.lista_frame, self.tree = tema.lista(
+            self.corpo, columns=("sel", "disp", "atual", "novo", "fonte"), show="headings", selectmode="none"
+        )
+        for col, txt, w, anc in (
+            ("sel", "", 36, "center"),
+            ("disp", "Peça do computador", 200, "w"),
+            ("atual", "Versão atual", 115, "w"),
+            ("novo", "Nova versão", 115, "w"),
+            ("fonte", "Driver de", 130, "w"),
+        ):
             self.tree.heading(col, text=txt)
-            self.tree.column(col, width=w, anchor=anc, stretch=col == "disp")
+            self.tree.column(col, width=w, anchor=anc, stretch=col == "disp")  # type: ignore[call-overload]
         self.tree.bind("<Button-1>", self._toggle)
         self.aviso = ttk.Label(self.corpo, text="", style="Sub.TLabel", wraplength=820, justify="left")
         self.passo.configure(justify="left")
@@ -90,8 +107,10 @@ class App:
         self.btn_det.pack(side="left")
 
         if not dp.is_admin():
-            self.passo.config(text="Sem permissão de administrador: é possível verificar, mas não instalar. "
-                                   "Abra de novo e aceite o aviso do Windows para instalar.")
+            self.passo.config(
+                text="Sem permissão de administrador: é possível verificar, mas não instalar. "
+                "Abra de novo e aceite o aviso do Windows para instalar."
+            )
         dp.set_logger(lambda m: self.q.put(("log", m)))
         root.after(100, self._poll)
 
@@ -135,7 +154,8 @@ class App:
                         "Não foi possível criar um ponto de restauração do Windows "
                         "(a Proteção do Sistema pode estar desligada).\n\n"
                         "Sem ele, desfazer uma instalação fica mais difícil.\n\nContinuar mesmo assim?",
-                        icon="warning")
+                        icon="warning",
+                    )
                     dado.put(ok)
         except queue.Empty:
             pass
@@ -162,18 +182,20 @@ class App:
 
     # ------------------------------------------------------------------ verificar
     def verificar(self) -> None:
-        dp.set_logger(lambda m: self.q.put(("log", m)))
         self._ocupado("Verificando o hardware e procurando os drivers certos...")
         self.txt.configure(state="normal")
         self.txt.delete("1.0", "end")
         self.txt.configure(state="disabled")
 
         def trabalho():
-            try:
-                args = argparse.Namespace(sem_oem=False, sem_wu=False, sem_catalogo=False, nao_abrir=True)
-                self.q.put(("scan_ok", dp.scan(args)))
-            except Exception as ex:
-                self.q.put(("erro", f"{type(ex).__name__}: {ex}"))
+            with dp.trabalho_gui():
+                dp.set_logger(lambda m: self.q.put(("log", m)))  # log desta operação, nesta thread
+                try:
+                    args = argparse.Namespace(sem_oem=False, sem_wu=False, sem_catalogo=False, nao_abrir=True)
+                    self.q.put(("scan_ok", dp.scan(args)))
+                except Exception as ex:
+                    self.q.put(("erro", dp.erro_texto(ex)))
+
         threading.Thread(target=trabalho, daemon=True).start()
 
     def _mostrar_resultado(self, e: dict) -> None:
@@ -183,8 +205,10 @@ class App:
         self.relatorio = e.get("relatorio")
         self.btn2.pack(side="right", padx=(0, 10))
         s = e["system"]
-        self.passo.config(text=f"{s.get('mfr') or ''} {s.get('model') or ''} · {s.get('os') or ''} · "
-                               f"{len(e['devices'])} peças verificadas")
+        self.passo.config(
+            text=f"{s.get('mfr') or ''} {s.get('model') or ''} · {s.get('os') or ''} · "
+            f"{len(e['devices'])} peças verificadas"
+        )
         rec = dp.recomendados(e)
         self.tree.delete(*self.tree.get_children())
         self.itens.clear()
@@ -197,20 +221,26 @@ class App:
             if b["source"] == "OEM":  # fabricante do PC, pelo catálogo dele
                 origem = b["source_name"].split(" (")[0]
             else:  # fabricante da peça, entregue pelo Windows Update / Catálogo da Microsoft
-                quem = re.sub(r",? (Inc|Corporation|Corp|Co|Ltd|Semiconductor)\.?.*$", "", b.get("provider") or "", flags=re.I)
+                quem = re.sub(
+                    r",? (Inc|Corporation|Corp|Co|Ltd|Semiconductor)\.?.*$", "", b.get("provider") or "", flags=re.I
+                )
                 quem = {"advanced micro devices": "AMD", "realtek": "Realtek", "intel": "Intel"}.get(quem.lower(), quem)
                 origem = quem or "Microsoft (WHQL)"
             self.tree.insert("", "end", iid=iid, values=("☑", d["name"], d.get("ver") or "nenhum", novo, origem))
         extras = []
         n_ver = sum(1 for d in e["devices"] if d["status"] in ("VERIFICAR", "GENÉRICO", "SEM DRIVER"))
         if n_ver:
-            extras.append(f"{n_ver} item(ns) precisam de conferência técnica e não serão instalados "
-                          "automaticamente (veja o relatório).")
+            extras.append(
+                f"{n_ver} item(ns) precisam de conferência técnica e não serão instalados "
+                "automaticamente (veja o relatório)."
+            )
         site = dp.avisos_site_fabricante(e)
         self.paginas_site = [a["pagina"] for a in site]
         for a in site:
-            extras.append(f"⚠ {a['peca']}: versão estável {a['versao']} disponível no site da AMD. A AMD só libera o download "
-                          "pelo site dela: clique em 'Abrir site da AMD', baixe e instale por lá.")
+            extras.append(
+                f"⚠ {a['peca']}: versão estável {a['versao']} disponível no site da AMD. A AMD só libera o download "
+                "pelo site dela: clique em 'Abrir site da AMD', baixe e instale por lá."
+            )
         if site:
             self.btn_site.pack(side="right", padx=(0, 10))
         if rec:
@@ -262,29 +292,36 @@ class App:
     def instalar(self) -> None:
         cs = [self.itens[i] for i in self.tree.get_children() if i in self.marcados]
         if not messagebox.askokcancel(
-                "Instalar drivers",
-                f"Vamos criar um ponto de restauração e instalar {len(cs)} driver(s).\n\n"
-                "A tela pode piscar e a internet pode cair por alguns segundos durante a instalação. "
-                "Não desligue o computador.", icon="info"):
+            "Instalar drivers",
+            f"Vamos criar um ponto de restauração e instalar {len(cs)} driver(s).\n\n"
+            "A tela pode piscar e a internet pode cair por alguns segundos durante a instalação. "
+            "Não desligue o computador.",
+            icon="info",
+        ):
             return
-        dp.set_logger(lambda m: self.q.put(("log", m)))
         self._ocupado("Preparando a instalação...")
 
         def trabalho():
-            try:
-                self.q.put(("log", "Criando ponto de restauração..."))
-                ok, msg = dp.ponto_restauracao()
-                self.q.put(("log", "  " + ("criado" if ok else f"não foi possível: {msg}")))
-                if not ok:
-                    resp: queue.Queue = queue.Queue()
-                    self.q.put(("pergunta_rp", resp))
-                    if not resp.get():
-                        self.q.put(("scan_ok", self.estado))
-                        return
-                r = dp.instalar_lista(cs, lambda n, tot, c: self.q.put(("prog", (n, tot, c["title"]))))
-                self.q.put(("inst_ok", r))
-            except Exception as ex:
-                self.q.put(("erro", f"{type(ex).__name__}: {ex}"))
+            with (
+                dp.trabalho_gui(),
+                dp.trabalho_exclusivo(),
+            ):  # do ponto de restauração ao último driver, uma operação só
+                dp.set_logger(lambda m: self.q.put(("log", m)))
+                try:
+                    self.q.put(("log", "Criando ponto de restauração..."))
+                    ok, msg = dp.ponto_restauracao()
+                    self.q.put(("log", "  " + ("criado" if ok else f"não foi possível: {msg}")))
+                    if not ok:
+                        resp: queue.Queue = queue.Queue()
+                        self.q.put(("pergunta_rp", resp))
+                        if not resp.get():
+                            self.q.put(("scan_ok", self.estado))
+                            return
+                    r = dp.instalar_lista(cs, lambda n, tot, c: self.q.put(("prog", (n, tot, c["title"]))))
+                    self.q.put(("inst_ok", r))
+                except Exception as ex:
+                    self.q.put(("erro", dp.erro_texto(ex)))
+
         threading.Thread(target=trabalho, daemon=True).start()
 
     def _fim_instalacao(self, r: dict) -> None:
@@ -297,16 +334,28 @@ class App:
             self.msg.config(text=f"{ok} instalado(s), {falha} não puderam ser instalados.", foreground=LARANJA)
             self.aviso.config(text="Não instalados:\n" + "\n".join(f"• {c['title']} ({m})" for c, m in r["falha"]))
             self.aviso.pack(anchor="w", pady=(4, 0), after=self.passo)
-        self.passo.config(text="Reinicie o computador para concluir." if r["reboot"] else
-                          "Clique em Verificar de novo para conferir.")
+        self.passo.config(
+            text="Reinicie o computador para concluir." if r["reboot"] else "Clique em Verificar de novo para conferir."
+        )
         self.btn.config(text="Verificar de novo", state="normal", command=self.verificar)
-        if r["reboot"] and messagebox.askyesno("Reiniciar", "Para concluir, o computador precisa reiniciar.\n\n"
-                                                            "Salve seus arquivos. Reiniciar agora?"):
-            subprocess.run(["shutdown.exe", "/r", "/t", "10", "/c", "DriverPrecision: concluindo instalação de drivers"],
-                           creationflags=dp.NO_WINDOW)
+        if r["reboot"] and messagebox.askyesno(
+            "Reiniciar", "Para concluir, o computador precisa reiniciar.\n\nSalve seus arquivos. Reiniciar agora?"
+        ):
+            subprocess.run(
+                [
+                    str(dp._exe_sistema("shutdown.exe")),
+                    "/r",
+                    "/t",
+                    "10",
+                    "/c",
+                    "DriverPrecision: concluindo instalação de drivers",
+                ],
+                creationflags=dp.NO_WINDOW,
+            )
 
     def abrir_site(self) -> None:
         import webbrowser
+
         for u in dict.fromkeys(self.paginas_site):
             webbrowser.open(u)
 
@@ -321,10 +370,8 @@ def run_gui() -> None:
     # saída numa pasta fixa do usuário (programa elevado pode iniciar em System32)
     dp.OUT = dp.BASE / "saida"
     dp.STATE = dp.OUT / "ultimo_scan.json"
-    try:
+    with contextlib.suppress(Exception):
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
     root = tk.Tk()
     root.title(f"DriverPrecision {dp.VERSION}")
     # cabe em qualquer tela (notebooks 1366x768 e menores), centralizada
@@ -337,6 +384,7 @@ def run_gui() -> None:
     pg_drv = jan.pagina("drivers", "Drivers", "Atualizar pelo fabricante")
     pg_jog = jan.pagina("jogos", "Jogos", "DirectX, Visual C++ e cia.")
     from driverprecision_abas import AbaJogos, AbaOtimizacao, AbaSaude, ot
+
     pg_oti = jan.pagina("otimiza", "Otimização", f"{len(ot.do_perfil('jogos'))} ajustes para jogar")
     pg_esc = jan.pagina("escritorio", "Escritório", "Abas, planilhas e rede")
     pg_sau = jan.pagina("saude", "Saúde do PC", "Segurança e reparos")
@@ -346,6 +394,30 @@ def run_gui() -> None:
     AbaOtimizacao(root, pg_esc, "escritorio")
     AbaSaude(root, pg_sau)
     jan.mostrar("drivers")
+
+    def fechar() -> None:
+        """Não deixa a janela sumir no meio de uma instalação/reparo sem aviso (o backup continua íntegro,
+        mas o driver ou ajuste ficaria pela metade até o Desfazer)."""
+        if dp.trabalho_em_curso():
+            if not messagebox.askyesno(
+                "Fechar o DriverPrecision",
+                "Uma instalação, reparo ou ajuste está em andamento.\n\n"
+                "Se fechar agora, a operação fica interrompida no meio: drivers podem precisar ser instalados de novo "
+                "e um ajuste pode precisar de 'Desfazer' (os originais estão guardados).\n\n"
+                "O ideal é esperar terminar. Fechar mesmo assim?",
+                icon="warning",
+            ):
+                return
+        elif dp.trabalhos_ativos() and not messagebox.askyesno(
+            "Fechar o DriverPrecision",
+            "O programa ainda está trabalhando (verificação ou download).\n\n"
+            "Fechar cancela o que está em curso. Fechar mesmo assim?",
+            icon="question",
+        ):
+            return
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", fechar)
     root.mainloop()
 
 

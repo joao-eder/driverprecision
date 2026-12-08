@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://github.com/joao-eder/driverprecision/releases/latest"><img src="https://img.shields.io/github/v/release/joao-eder/driverprecision?style=for-the-badge&label=vers%C3%A3o" alt="Versão"></a>
   <a href="https://github.com/joao-eder/driverprecision/releases"><img src="https://img.shields.io/github/downloads/joao-eder/driverprecision/total?style=for-the-badge&label=downloads" alt="Downloads"></a>
+  <a href="https://github.com/joao-eder/driverprecision/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/joao-eder/driverprecision/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI"></a>
   <a href="https://github.com/joao-eder/driverprecision/actions/workflows/integracao.yml"><img src="https://img.shields.io/github/actions/workflow/status/joao-eder/driverprecision/integracao.yml?branch=main&style=for-the-badge&label=Windows%20real" alt="Teste em Windows real"></a>
   <img src="https://img.shields.io/github/stars/joao-eder/driverprecision?style=for-the-badge" alt="Estrelas">
   <img src="https://img.shields.io/github/repo-size/joao-eder/driverprecision?style=for-the-badge&label=tamanho" alt="Tamanho">
@@ -35,10 +36,22 @@ Programa para **Windows 10 e 11** que encontra e instala o **driver correto de c
     - Wi-Fi, Bluetooth, rede e vídeo → a versão estável mais nova.
     - Áudio, chipset, disco, térmico, touchpad e câmera → a validada pelo fabricante do PC.
 - **BIOS nunca é tocada**: o programa não verifica, não baixa e não instala BIOS ou firmware. A versão instalada aparece na Saúde do PC.
-- **Tudo com desfazer**: cada ajuste guarda o valor original e volta exatamente como estava.
+- **Tudo com desfazer**: cada ajuste guarda o valor original em disco antes de mudar qualquer coisa, e volta exatamente como estava (se algo falhar no meio, o programa mesmo devolve o que mudou).
 - **PC de empresa respeitado**: em domínio, Entra ID ou Intune, o que a TI controla fica bloqueado.
-- **Testado em Windows real** a cada versão, aplicando e desfazendo cada ajuste de verdade.
+- **Testado em Windows real** a cada versão, aplicando e desfazendo cada ajuste de verdade; o `.exe` só é publicado depois disso.
 - **100% transparente**: código aberto em Python, sem instalador e sem serviço rodando em segundo plano.
+
+---
+
+## Privacidade e segurança
+
+Sem telemetria e sem servidores próprios. Quando você verifica, o que sai da máquina vai para as fontes de driver: os **Hardware IDs** das peças para a Microsoft (Windows Update e Catálogo), o modelo e a versão do Windows para Lenovo e HP, e identificadores de produto da NVIDIA para o site dela. Hardware ID identifica o modelo da peça, não a pessoa. Todo arquivo baixado é conferido por hash e assinatura digital antes de rodar, e nenhum programa é chamado por shell. Detalhes em [Segurança](SECURITY.md).
+
+---
+
+## Roadmap
+
+- **Rust nas três plataformas (Windows, Linux, macOS).** A próxima versão do DriverPrecision será escrita em Rust, começando pelo **Linux (Ubuntu 24.04, `.deb`)** — Saúde do PC e Otimização —, depois Windows (substituindo esta versão em Python) e macOS. Arquitetura: um *core* de domínio sem chamada de sistema (modelo de ajuste, backup transacional, regras de escolha), um *platform* por OS atrás de uma trait, a ação privilegiada num binário separado (polkit/`pkexec` no Linux) e a UI em `egui` como função do estado — descartável se um dia entrar Tauri (mobile ou painel remoto). Os testes de integridade desta versão são a especificação do *core*.
 
 ---
 

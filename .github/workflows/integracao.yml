@@ -2,14 +2,27 @@ name: Integração (Windows real)
 
 # Testa de verdade num Windows descartável: aplica e desfaz cada ajuste, instala os componentes de jogos,
 # roda a verificação de drivers, consulta Lenovo/Dell/HP, abre a janela e o .exe compilado.
+# O Release só publica um commit depois que este workflow e o CI passam nele (ver release.yml).
 on:
   push:
     branches: [main]
-    paths: ["driverprecision*.py", "tests/integracao_windows.py", ".github/workflows/integracao.yml"]
+    paths:
+      [
+        "driverprecision*.py",
+        "tests/**",
+        "assets/**",
+        "requirements-build.txt",
+        ".github/workflows/integracao.yml",
+      ]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# Actions fixadas por commit (a tag é móvel, o hash não). Para atualizar, troque o hash e o comentário.
+#   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/setup-python v7     6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+#   actions/upload-artifact v7  cf430e030ddbb5b0abf93d22962f4752f3646cd9
 
 jobs:
   integracao:
@@ -22,13 +35,14 @@ jobs:
     env:
       PRINTS: ${{ github.workspace }}\prints
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - run: python -m pip install pillow pyinstaller==6.11.1
+      - name: Ferramentas (PyInstaller e Pillow, conferidos por hash)
+        run: python -m pip install --require-hashes -r requirements-build.txt
 
       - name: Interface
         run: python -X utf8 tests/integracao_windows.py gui
@@ -92,7 +106,7 @@ jobs:
               t=base64.b64encode(b.getvalue()).decode(); print('IMG-INICIO',os.path.basename(f))
               for i in range(0,len(t),3000): print('IMG:'+t[i:i+3000])
               print('IMG-FIM')"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: prints-${{ matrix.os }}
