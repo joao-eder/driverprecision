@@ -112,5 +112,5 @@ jobs:
         run: |
           tag="${{ steps.v.outputs.tag }}"
           gh release create "$tag" target/debian/driverprecision_*_amd64.deb target/debian/SHA256SUMS.txt \
-            --target "${{ github.sha }}" --title "DriverPrecision $tag (Linux, prévia)" \
-            --notes-file notas.md --prerelease
+            --target "${{ github.sha }}" --title "DriverPrecision $tag (Linux)" \
+            --notes-file notas.md
