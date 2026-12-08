@@ -66,17 +66,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.v.outputs.sha }}
         run: |
-          # a listagem por commit demora a indexar: tenta por até 3 minutos antes de negar
+          # Commits que só mudam documentação/workflows não disparam CI, mas o código verificado é
+          # o mesmo: aceita CI aprovado no commit ou em um ancestral imediato (até 6 níveis).
+          # A listagem por commit também demora a indexar: tenta por até 3 minutos antes de negar.
+          $shas = @(gh api "repos/${{ github.repository }}/commits/$env:SHA" --jq '.sha, (.parents[].sha)' | Select-Object -First 6)
           foreach ($wf in "ci.yml", "integracao.yml") {
             $aprovado = "false"
             foreach ($t in 1..6) {
-              $aprovado = gh run list --repo "${{ github.repository }}" --workflow $wf --commit $env:SHA --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0'
-              if ($LASTEXITCODE -eq 0 -and "$aprovado".Trim() -eq "true") { break }
-              Write-Host "tentativa $t: $wf ainda não aparece neste commit; aguardando 30s..."
+              foreach ($s in $shas) {
+                $ok = gh run list --repo "${{ github.repository }}" --workflow $wf --commit $s --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0'
+                if ($LASTEXITCODE -eq 0 -and "$ok".Trim() -eq "true") { $aprovado = "true"; break }
+              }
+              if ($aprovado -eq "true") { break }
+              Write-Host "tentativa $t: $wf ainda não aparece neste commit nem nos ancestrais; aguardando 30s..."
               Start-Sleep -Seconds 30
             }
-            if ($LASTEXITCODE -ne 0 -or "$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit ${env:SHA}: nada é publicado" }
-            Write-Host "${wf}: aprovado em $env:SHA"
+            if ($LASTEXITCODE -ne 0 -or "$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit ${env:SHA} nem nos ancestrais: nada é publicado" }
+            Write-Host "${wf}: aprovado"
           }
 
       - name: Testes

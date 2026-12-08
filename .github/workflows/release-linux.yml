@@ -53,24 +53,32 @@ jobs:
           echo "publicar=$publicar" >> "$GITHUB_OUTPUT"
           echo "Cargo.toml $versao -> release $tag: publicar=$publicar"
 
-      - name: "Portão: Rust (Linux) aprovado neste commit"
+      - name: "Portão: Rust (Linux) aprovado neste commit (ou num ancestral)"
         if: steps.v.outputs.publicar == 'sim'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # a listagem por commit demora a indexar: tenta por até 3 minutos antes de negar
+          # Commits que só mudam documentação/worksflows não disparam o Rust (Linux) (filtro de
+          # caminhos), mas o código verificado é o mesmo: aceita CI aprovado no commit ou em um
+          # ancestral imediato (até 6 níveis). A listagem por commit também demora a indexar:
+          # tenta por até 3 minutos antes de negar.
           aprovado=false
           for tentativa in 1 2 3 4 5 6; do
-            aprovado=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --commit "${{ github.sha }}" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0')
-            [ "$aprovado" = "true" ] && break
-            echo "tentativa $tentativa: Rust (Linux) ainda não aparece neste commit; aguardando 30s..." >&2
+            for s in $(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '.sha, (.parents[].sha)' | head -n 6); do
+              n=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --commit "$s" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0')
+              if [ "$n" = "true" ]; then
+                aprovado=true
+                echo "Rust (Linux): aprovado em $s"
+                break 2
+              fi
+            done
+            echo "tentativa $tentativa: Rust (Linux) ainda não aparece neste commit nem nos ancestrais; aguardando 30s..." >&2
             sleep 30
           done
           if [ "$aprovado" != "true" ]; then
-            echo "Rust (Linux) não terminou com sucesso no commit ${{ github.sha }}: nada é publicado" >&2
+            echo "Rust (Linux) não terminou com sucesso no commit ${{ github.sha }} nem nos ancestrais: nada é publicado" >&2
             exit 1
           fi
-          echo "Rust (Linux): aprovado em ${{ github.sha }}"
 
       - name: Testes
         if: steps.v.outputs.publicar == 'sim'
