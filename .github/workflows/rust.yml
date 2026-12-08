@@ -41,8 +41,21 @@ jobs:
           ./target/release/driverprecision --version
           ./target/release/driverprecision saude
           ./target/release/driverprecision saude --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r["resultados"]) == 15, r'
+      - name: Páginas Drivers, Jogos e Otimização no runner
+        run: |
+          ./target/release/driverprecision drivers
+          ./target/release/driverprecision jogos
+          ./target/release/driverprecision otimiza
+          ./target/release/driverprecision drivers --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 2'
+          ./target/release/driverprecision jogos --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 1'
+          ./target/release/driverprecision otimiza --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 5'
+      - name: Ações do helper são validadas sem executar nada (pkexec não roda no CI)
+        run: |
+          ./target/release/driverprecision-priv ajuda | head -n 1
+          ./target/release/driverprecision-priv instalar 'pkg;rm' 2>&1 | grep -q "inválido" && echo "injeção bloqueada"
+          ./target/release/driverprecision-priv instalar 'pkg;rm' >/dev/null 2>&1 && { echo "deveria ter recusado"; exit 1; } || true
       - name: Pacote .deb (monta e confere o conteúdo)
         run: |
           ./pacote.sh
           dpkg-deb -I target/debian/*.deb
-          dpkg-deb -c target/debian/*.deb | grep -e usr/bin/driverprecision -e applications/driverprecision.desktop -e icons/hicolor
+          dpkg-deb -c target/debian/*.deb | grep -e usr/bin/driverprecision -e usr/bin/driverprecision-priv -e applications/driverprecision.desktop -e polkit-1/actions -e icons/hicolor
