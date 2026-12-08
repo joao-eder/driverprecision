@@ -58,7 +58,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          aprovado=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --commit "${{ github.sha }}" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0')
+          # a listagem por commit demora a indexar: tenta por até 3 minutos antes de negar
+          aprovado=false
+          for tentativa in 1 2 3 4 5 6; do
+            aprovado=$(gh run list --repo "${{ github.repository }}" --workflow rust.yml --commit "${{ github.sha }}" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length > 0')
+            [ "$aprovado" = "true" ] && break
+            echo "tentativa $tentativa: Rust (Linux) ainda não aparece neste commit; aguardando 30s..." >&2
+            sleep 30
+          done
           if [ "$aprovado" != "true" ]; then
             echo "Rust (Linux) não terminou com sucesso no commit ${{ github.sha }}: nada é publicado" >&2
             exit 1
