@@ -31,7 +31,7 @@ Repositório: <https://github.com/joao-eder/driverprecision> (público, licença
 | Lugar | O que é | Confiar? |
 |---|---|---|
 | **`main` do GitHub** | A fonte da verdade. Tem o Windows em Python, o Linux em Rust, os testes, a documentação e o histórico completo. | **Sim.** Sempre parta daqui. |
-| **Uma cópia local sem Git** na máquina do mantenedor, com só a parte Windows | Cópia **antiga** de antes da v1.6.1 (README, CHANGELOG e workflows desatualizados; não tem a pasta `linux/`, nem `CONTRIBUTING.md`/`SECURITY.md`). Não tem conteúdo próprio. | **Não** como base de trabalho. Os documentos desta organização foram copiados para a raiz dela só para ficarem à mão. |
+| **Uma cópia local sem Git** na máquina do mantenedor, com só a parte Windows | Pasta de trabalho sem Git, só com a parte Windows: é onde as correções da auditoria da v1.6.1 foram escritas (últimas edições em 07/12/2026). Os 44 arquivos são idênticos aos do commit `c6075f1` (merge do PR #1); da tag `v1.6.1` só difere em dois arquivos de `.github/workflows/`. Não tem a pasta `linux/` nem conteúdo próprio. **[conferido por hash]** | **Não** como base de trabalho. Os documentos desta organização foram copiados para a raiz dela só para ficarem à mão. |
 | **Branch `linux`** | Tentativa anterior do próprio mantenedor, em Python/Tkinter (03/12/2026), nunca mesclada. | Não usar; não apagar. |
 | **Pacote de backup** (`AI_PROJECT_BACKUP/`) | Cópia completa e portátil feita em 10/12/2026: código, Git em bundle, conversas com as IAs, releases anteriores e documentos de continuidade. Não mora no repositório. | Para histórico e contexto. O estado mais recente é sempre o `main`. |
 
