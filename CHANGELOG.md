@@ -4,6 +4,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+> **Nota (10/12/2026):** as entradas de **Linux** desta seção já foram publicadas — a `linux-v0.2.0` e a `linux-v0.2.1`, ambas em 08/12/2026. A numeração do Linux (`0.2.x`) é independente da do Windows, e por isso as entradas continuam aqui. A menção a "(prévia)" deixou de valer: a release Linux não é mais criada como prévia.
+
 ### Corrigido
 - **Linux**: itens do menu lateral (Drivers e firmware, Jogos, Otimização) não eram clicáveis — o widget foi criado com `Sense::hover()` da época em que eram itens decorativos ("Em breve"), e widget sem `Sense::click()` nunca recebe clique. Corrigido para `Sense::click()` (v0.2.1).
 
@@ -17,6 +19,11 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
   - Interface gráfica (`egui`) e linha de comando (`driverprecision saude|drivers|jogos|otimiza`, `--json`), os dois sobre os mesmos coletores. 40 testes com fontes falsas.
   - CI próprio (`Rust (Linux)`): fmt, clippy, testes, as 4 páginas rodando no próprio runner, teste de injeção recusada no helper, builds com e sem janela e o `.deb` montado e conferido a cada mudança.
   - **Pacote `.deb`** (`linux/pacote.sh`: os dois binários, atalho de menu, ícones e política de polkit; versão vem do `Cargo.toml`), publicado pelo workflow **Release (Linux)** como release `linux-vX.Y.Z` (prévia).
+
+### Documentação
+- Documentos de continuidade na raiz do repositório, para quem assumir o projeto (pessoa ou IA): [PROJECT_STATUS.md](PROJECT_STATUS.md) (estado, testes executados, problemas conhecidos, próximos objetivos), [AI_HANDOFF.md](AI_HANDOFF.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) e [CONTRIBUTING_AI.md](CONTRIBUTING_AI.md).
+- **Problema conhecido registrado, ainda não corrigido (Linux 0.2.1):** na janela, os botões **Instalar** e **Desfazer** não funcionam, e `firmware`/`trim` executam mesmo sem conseguir registrar a ação. Causa, reprodução e contorno em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam); `README.md` e `linux/README.md` passam a avisar.
+- `README.md`: o Download do Linux aponta para a `linux-v0.2.1`; o Roadmap e o de `docs/COMO-FUNCIONA.md` descrevem o estado real. `linux/README.md` não diz mais que a versão é "somente leitura". Nenhum código foi alterado.
 
 ## [1.6.1] - 2026-12-07
 

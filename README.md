@@ -21,15 +21,17 @@
 | Plataforma | Onde |
 |---|---|
 | **Windows 10/11** | release mais recente ([v1.6.1](https://github.com/joao-eder/driverprecision/releases/latest)): `DriverPrecision.exe` |
-| **Linux (Ubuntu 24.04+)** | release [linux-v0.2.0](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.0): `driverprecision_0.2.0-1_amd64.deb` |
+| **Linux (Ubuntu 24.04+)** | release [linux-v0.2.1](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.1): `driverprecision_0.2.1-1_amd64.deb` |
 
 ```bash
 # Linux: baixe da release linux-vX.Y.Z e instale
-wget https://github.com/joao-eder/driverprecision/releases/download/linux-v0.2.0/driverprecision_0.2.0-1_amd64.deb
-sudo apt install ./driverprecision_0.2.0-1_amd64.deb
+wget https://github.com/joao-eder/driverprecision/releases/download/linux-v0.2.1/driverprecision_0.2.1-1_amd64.deb
+sudo apt install ./driverprecision_0.2.1-1_amd64.deb
 ```
 
-A versão Linux é uma **reescrita em Rust** com a mesma interface: Saúde do PC, Drivers e firmware, Jogos e Otimização. A verificação é livre; ações (instalar, atualizar firmware) pedem a sua senha via pkexec e podem ser desfeitas. Documentação técnica em [`linux/README.md`](linux/README.md).
+A versão Linux é uma **reescrita em Rust** com a mesma interface: Saúde do PC, Drivers e firmware, Jogos e Otimização. A verificação é livre; as ações (instalar, atualizar firmware, desfazer) pedem a sua senha via pkexec.
+
+> **Problema conhecido na 0.2.1:** na janela do Linux, os botões **Instalar** e **Desfazer** ainda não funcionam — instale pelo terminal (`sudo apt install <pacote>`). Causa e contorno em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). Documentação técnica em [`linux/README.md`](linux/README.md).
 
 Programa para **Windows 10 e 11** que encontra e instala o **driver correto de cada peça** do computador, deixa o PC **pronto para jogar** e aplica **otimizações que sempre podem ser desfeitas**:
 
@@ -66,7 +68,7 @@ Sem telemetria e sem servidores próprios. Quando você verifica, o que sai da m
 
 ## Roadmap
 
-**Em andamento:** a versão Linux em Rust começou em [`linux/`](linux/README.md) — Saúde do PC somente leitura por linha de comando, com testes e CI próprios.
+**Em andamento:** a versão Linux em Rust está em [`linux/`](linux/README.md) — janela e linha de comando com as quatro páginas (Saúde do PC, Drivers e firmware, Jogos e Otimização), publicada como [`linux-v0.2.1`](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.1), com testes e CI próprios. Situação e pendências em [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 - **Rust nas três plataformas (Windows, Linux, macOS).** A próxima versão do DriverPrecision será escrita em Rust, começando pelo **Linux (Ubuntu 24.04, `.deb`)** — Saúde do PC e Otimização —, depois Windows (substituindo esta versão em Python) e macOS. Arquitetura: um *core* de domínio sem chamada de sistema (modelo de ajuste, backup transacional, regras de escolha), um *platform* por OS atrás de uma trait, a ação privilegiada num binário separado (polkit/`pkexec` no Linux) e a UI em `egui` como função do estado — descartável se um dia entrar Tauri (mobile ou painel remoto). Os testes de integridade desta versão são a especificação do *core*.
 
@@ -111,6 +113,8 @@ Conferir o arquivo baixado: `Get-FileHash .\DriverPrecision.exe -Algorithm SHA25
 - **[Como funciona](docs/COMO-FUNCIONA.md)**: fontes, regras de escolha do driver, cada ajuste, linha de comando e limitações.
 - **[Histórico de versões](CHANGELOG.md)**
 - **[Como contribuir](CONTRIBUTING.md)** · **[Segurança](SECURITY.md)**
+- **Linux (Rust)**: [`linux/README.md`](linux/README.md)
+- **Para quem vai continuar o projeto (pessoa ou IA)**: **[Estado do projeto](PROJECT_STATUS.md)** · **[Transferência para outra IA](AI_HANDOFF.md)** · **[Arquitetura](ARCHITECTURE.md)** · **[Decisões](DECISIONS.md)** · **[Solução de problemas](TROUBLESHOOTING.md)** · **[Trabalhando com uma IA](CONTRIBUTING_AI.md)**
 
 ---
 

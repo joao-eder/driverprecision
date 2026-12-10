@@ -1,0 +1,182 @@
+# Transferência para outra IA (AI Handoff)
+
+Este documento existe para que **outra inteligência artificial (ou pessoa) assuma o DriverPrecision sem precisar da conversa que o construiu**. Leia-o inteiro antes de mexer no projeto. Ele foi escrito em 10/12/2026 a partir do código, do histórico do Git, das notas de release e da conversa de desenvolvimento — não de memória.
+
+- **[conferido]** = verificado em 10/12/2026 no código ou executando um comando.
+- **[relatado]** = vem do CHANGELOG, de um pull request ou de uma decisão dita pelo mantenedor; não foi reexecutado nessa data.
+- **[hipótese]** = ainda não confirmado.
+
+Leitura complementar, na ordem: [PROJECT_STATUS.md](PROJECT_STATUS.md) (estado e pendências) → [ARCHITECTURE.md](ARCHITECTURE.md) (como é por dentro) → [CONTRIBUTING_AI.md](CONTRIBUTING_AI.md) (regras de trabalho) → [DECISIONS.md](DECISIONS.md) e [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (consulta).
+
+---
+
+## 1. O que é o projeto
+
+**DriverPrecision** é um utilitário de desktop, em português (pt-BR), que deixa o PC "em dia":
+
+| Área | O que faz |
+|---|---|
+| **Drivers** (Windows) | Identifica cada peça pelo Hardware ID e instala o **driver correto** — do fabricante da peça ou do fabricante do PC —, só versão estável, de fonte oficial, com hash e assinatura conferidos. |
+| **Jogos** | Instala o que os jogos precisam para abrir (Visual C++, DirectX legado, .NET etc.). No Linux, verifica/instala Vulkan, GameMode, MangoHud, GameScope, Wine e Steam. |
+| **Otimização / Escritório** (Windows) | Ajustes do Windows com risco, estado atual e explicação, **todos reversíveis** (o valor original vai para o disco antes de mudar). |
+| **Saúde do PC** | Diagnóstico de segurança, integridade, memória, rede e discos; no Windows, reparos com um clique. |
+| **Linux** | Saúde, firmware (LVFS) e drivers do Ubuntu, componentes de jogo e medições de otimização. |
+
+Repositório: <https://github.com/joao-eder/driverprecision> (público, licença MIT). Mantenedor: `joao-eder`.
+
+**Objetivo original [relatado]:** um programa que encontre e instale o driver certo de cada peça em vez de um driver genérico, para qualquer marca de PC, sem telemetria e sem servidor próprio. O projeto cresceu para jogos, otimização e saúde, e agora está sendo reescrito em Rust para Windows, Linux e macOS.
+
+## 2. Onde está o código
+
+| Lugar | O que é | Confiar? |
+|---|---|---|
+| **`main` do GitHub** | A fonte da verdade. Tem o Windows em Python, o Linux em Rust, os testes, a documentação e o histórico completo. | **Sim.** Sempre parta daqui. |
+| **Uma cópia local sem Git** na máquina do mantenedor, com só a parte Windows | Cópia **antiga** de antes da v1.6.1 (README, CHANGELOG e workflows desatualizados; não tem a pasta `linux/`, nem `CONTRIBUTING.md`/`SECURITY.md`). Não tem conteúdo próprio. | **Não** como base de trabalho. Os documentos desta organização foram copiados para a raiz dela só para ficarem à mão. |
+| **Branch `linux`** | Tentativa anterior do próprio mantenedor, em Python/Tkinter (03/12/2026), nunca mesclada. | Não usar; não apagar. |
+| **Pacote de backup** (`AI_PROJECT_BACKUP/`) | Cópia completa e portátil feita em 10/12/2026: código, Git em bundle, conversas com as IAs, releases anteriores e documentos de continuidade. Não mora no repositório. | Para histórico e contexto. O estado mais recente é sempre o `main`. |
+
+O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** no fim das cópias locais deste arquivo (a cópia do repositório é genérica de propósito).
+
+## 3. Estado atual (10/12/2026)
+
+| | Versão publicada | Situação |
+|---|---|---|
+| **Windows** (Python/Tkinter) | **v1.6.1** — release de 08/12/2026 (`DriverPrecision.exe`, `.zip` do código-fonte, `SHA256SUMS.txt`) | **Completa e em produção.** Correções de segurança e integridade da auditoria. Continua recebendo correções até o port para Rust. |
+| **Linux** (Rust/egui) | **linux-v0.2.1** — release de 08/12/2026 (`driverprecision_0.2.1-1_amd64.deb`) | As quatro páginas estão implementadas e a leitura funciona. **As ações que precisam de senha têm defeitos conhecidos e não corrigidos** (item 8). Ainda não foi validada em uso pelo mantenedor. |
+| **Windows em Rust** | — | Não começou. É a próxima fase, depois da validação do Linux. |
+| **macOS** | — | Não começou. |
+
+Última verificação executada **[conferido, 10/12/2026, Ubuntu 24.04.5]**: 129 testes do Python passaram; 40 testes do Rust passaram; `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela do Linux compilou e abriu. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
+
+## 4. História (o essencial)
+
+1. **11/11–23/11/2026 — versão Windows em Python**, da 1.0.0 à 1.6.0: drivers por Hardware ID, telas Jogos, Otimização, Escritório e Saúde, tema escuro, teste em Windows real no GitHub Actions.
+2. **03/12/2026 — tentativa Linux em Python/Tkinter** (branch `linux`), depois abandonada.
+3. **07/12/2026 — o projeto chega a esta máquina.** O mantenedor pede uma auditoria completa (estática, testes, segurança, build). Decisões tomadas nesse dia: **Rust puro** (egui, não Tauri) para a nova versão; **Linux primeiro**; corrigir o Python do Windows antes. Resultado: **v1.6.1** (PR #1) — backup transacional, uma operação por vez, nenhum comando por shell, rede mais restrita, CI de qualidade e release com portão.
+4. **08/12/2026 — Linux em Rust.** PR #2 (Saúde somente leitura), #5 (`.deb` e release Linux), #6 (as quatro páginas + ações privilegiadas via `pkexec`), #8 (menu clicável → v0.2.1), #7 (o `.deb` deixa de ficar escondido como prévia), #3/#9/#10/#11 (correções nos portões de release), #4 (limpeza de artefatos de build).
+5. **10/12/2026 — backup completo, auditoria e documentação** (estes documentos). A auditoria achou defeitos no helper privilegiado do Linux (item 8), **ainda não corrigidos**.
+
+O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
+
+## 5. Arquitetura e tecnologias (resumo)
+
+Duas implementações independentes no mesmo repositório, sem código compartilhado:
+
+- **Windows — Python 3.10+ só com biblioteca padrão + Tkinter.** 7 módulos na raiz (6.647 linhas): `driverprecision.py` é o núcleo (inventário, fontes de driver, avaliação, download, instalação, linha de comando); `driverprecision_gui.py`/`_abas.py`/`_tema.py` são a interface; `_jogos.py`, `_otimiza.py` e `_saude.py` são os domínios. Vira `DriverPrecision.exe` com PyInstaller.
+- **Linux — Rust + `egui`/`eframe`.** Workspace em `linux/` com 4 crates (4.541 linhas): `dp-core` (regras puras, sem chamada de sistema), `dp-platform` (leitura do sistema atrás da trait `Fonte`), `driverprecision` (janela e linha de comando) e `dp-priv` (o único binário com privilégio). Vira `.deb` com `linux/pacote.sh`.
+- **Ferramentas:** GitHub Actions (5 workflows: CI, Integração em Windows real, Rust, Release e Release Linux), Ruff, mypy, Bandit, coverage, pip-audit, PyInstaller, `dpkg-deb`, polkit/`pkexec`.
+
+O desenho em detalhe, os fluxos e as dependências estão em [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## 6. Decisões importantes
+
+As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.md). As seis que você não pode deixar de saber:
+
+1. **Precisão acima de cobertura.** Na dúvida, `VERIFICAR` — nunca `ATUALIZAR`. Nada de driver genérico.
+2. **Reversível ou não se faz.** O valor original vai para o disco **antes** de qualquer alteração; uma operação por vez.
+3. **Segurança por construção:** só HTTPS, download com hash + assinatura, **nenhum comando por shell**, XML de catálogo sem DTD.
+4. **Rust puro com egui, em camadas** (núcleo puro / plataforma atrás de trait / binário privilegiado separado). Tauri só se houver mobile ou painel remoto.
+5. **Linux primeiro, validado em uso, depois Windows, depois macOS.**
+6. **Nada é publicado sem CI verde**, e toda mudança entra por pull request.
+
+## 7. Regras que não devem ser violadas
+
+1. **Leia antes de alterar.** Não modifique um arquivo sem entender a finalidade dele. Organizar não é reescrever.
+2. **Regras do código** (detalhadas em [CONTRIBUTING.md](CONTRIBUTING.md#regras-do-projeto)): `scan` é somente leitura; todo download é validado; `subprocess`/`Command` sempre com lista de argumentos, nunca shell; executável só de dentro do pacote validado ou das pastas do sistema; ajuste novo entra como dado, nunca furando o motor.
+3. **Privilégio no Linux:** a janela e a linha de comando nunca têm privilégio. Ação que muda o sistema entra na **lista fechada** do `dp-priv`, com validação de argumento, registro antes de executar e teste de recusa.
+4. **Contrato novo vira teste.** `tests/test_integridade.py` é a especificação da reescrita; comportamento que muda ali é decisão de projeto.
+5. **Não invente.** Não declare teste passado sem ter executado. Não descreva funcionalidade que não está no código. Marque o que é hipótese.
+6. **Git é histórico: não se apaga.** Sem force push, sem rebase do `main`, sem reescrever histórico, sem apagar branch ou tag (inclusive o branch `linux`). Sem `git add -A` às cegas: artefatos de build já entraram no repositório uma vez por isso.
+7. **Fluxo:** branch novo a partir do `main` → um assunto por pull request → testes passando → **CI verde** → `gh pr merge --merge`. Nada vai direto para o `main`.
+8. **Release só pelo portão.** Não publique release à mão a partir de build sem CI.
+9. **Máquina do mantenedor é a máquina de trabalho dele.** Durante o desenvolvimento, não instale nem altere nada no sistema; teste em Windows no GitHub Actions; compile a janela do Linux contra um sysroot temporário ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-a-janela-não-compila-x11-xcb-wayland-fontconfig)).
+10. **Privacidade:** não anexe nem commite `ultimo_scan.json`, relatório HTML ou número de série de PC. Nenhum segredo no repositório.
+11. **Aparencia importa.** A interface do Linux deve manter a identidade visual da do Windows (paleta, menu lateral, tabela). Mudança visual é decisão do mantenedor.
+12. **Idioma:** interface, mensagens e documentação em português do Brasil.
+
+## 8. Implementações concluídas, incompletas e problemas conhecidos
+
+**Concluído e publicado**
+
+- Windows v1.6.1: drivers por peça com sete fontes, jogos, 30 ajustes de Otimização + 30 de Escritório com desfazer transacional, Saúde com reparos, interface própria, linha de comando, `.exe` publicado com CI + teste em Windows real. **[relatado — CHANGELOG]**
+- Linux v0.2.1: as quatro páginas lendo a máquina real; interface igual à do Windows; linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio. **[conferido — código, testes e empacotamento]**
+
+**Incompleto (Linux)**
+
+- **Botões *Instalar* e *Desfazer* não funcionam na v0.2.1** — ver abaixo. É a pendência mais importante.
+- *Otimização* só **mede** (tempo de boot, programas da sessão, perfil de energia, swappiness, cache do usuário); não aplica nada.
+- *Saúde* não tem a área de "Reparos" que existe no Windows.
+- SMART só detecta se o `smartctl` existe; não lê os dados do disco.
+- Limpeza só mede o tamanho do cache; não limpa.
+- O helper aceita `remover` e `trim`, mas a janela não tem botão para eles.
+- A dica de swappiness promete uma ação que não existe.
+
+**Incompleto (geral):** Windows em Rust (não começado); macOS (não começado).
+
+**Problema conhecido principal — helper privilegiado do Linux [conferido por reprodução em 10/12/2026, não corrigido]:** `driverprecision-priv` manda para o `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusa; o *Desfazer* inverte a direção duas vezes (repetiria a instalação em vez de remover); o registro não é zerado após desfazer; e `firmware`/`trim` executam mesmo quando não conseguem registrar. O CI não pega porque não executa o `pkexec`. Sintoma, causa, reprodução e correção recomendada em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
+
+**Outros problemas conhecidos** (texto de release desatualizado, `.desktop` dizendo "somente leitura", `main` sem proteção, documentação que ficou para trás) estão listados em [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos).
+
+## 9. Próximas etapas (na ordem combinada com o mantenedor)
+
+1. **Corrigir o helper privilegiado do Linux** (verbos do apt, desfazer, registro, falha de registro) **com teste que execute o caminho feliz**, e publicar a `linux-v0.2.2`. Antes dela, atualizar o texto de notas/título em `release-linux.yml`.
+2. **Validar o Linux em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer*.
+3. **Fechar o que falta no Linux** (a decidir a ordem com o mantenedor): Otimização que aplica, Reparos da Saúde, SMART real, limpeza.
+4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform` — `tests/test_integridade.py` é a especificação.
+5. macOS.
+
+A lista viva de tarefas está em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).
+
+## 10. Como executar e testar
+
+**Windows (do código)** — precisa de Windows 10/11 e, para instalar, de administrador:
+
+```
+python driverprecision.py                      # abre a janela (pede administrador)
+python driverprecision.py scan --nao-abrir     # somente leitura
+python -m unittest discover -s tests -v        # roda no Windows e no Linux (129 testes)
+```
+
+**Linux (Rust)** — Ubuntu 24.04; para compilar a janela precisa das libs de desenvolvimento ([linux/README.md](linux/README.md#libs-de-desenvolvimento-da-janela-uma-vez)):
+
+```
+cd linux
+cargo test                                     # 40 testes, sem precisar de display nem root
+cargo clippy --all-targets -- -D warnings && cargo fmt --check
+cargo run --                                   # abre a janela
+cargo run -- saude | drivers | jogos | otimiza [--json]
+cargo build --release --no-default-features -p driverprecision   # só a linha de comando
+./pacote.sh                                    # monta o .deb (precisa de cargo build --release)
+```
+
+Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/driverprecision/releases/latest) ou [Linux](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.1)) e confira o `SHA256SUMS.txt`.
+
+## 11. Arquivos importantes
+
+| Arquivo | Para quê |
+|---|---|
+| `driverprecision.py` | Núcleo do Windows. Fontes de driver, avaliação, rede, execução, CLI. |
+| `driverprecision_otimiza.py` | Motor dos ajustes (backup transacional). Ajuste novo = dado novo. |
+| `tests/test_integridade.py` | Os contratos de segurança/integridade. **É a especificação do Rust.** |
+| `tests/integracao_windows.py` | Integração em Windows real (roda no Actions). |
+| `linux/crates/dp-core`, `dp-platform` | Regras puras e leitura do sistema atrás da trait `Fonte`. |
+| `linux/crates/driverprecision/src/gui.rs` | A janela do Linux (1.055 linhas). Paleta igual à do Windows. |
+| `linux/crates/dp-priv/src/main.rs` | O binário privilegiado. **Aqui está o problema conhecido do item 8.** |
+| `linux/pacote.sh`, `linux/pacote/` | Empacotamento do `.deb`, `.desktop` e política do polkit. |
+| `.github/workflows/*.yml` | CI, integração e releases. Os portões já deram muito problema: leia [TROUBLESHOOTING.md](TROUBLESHOOTING.md#release-não-sai-o-portão-negou) antes de mexer. |
+| [README.md](README.md), [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md), [linux/README.md](linux/README.md) | Documentação do usuário e do desenvolvedor. |
+| [SECURITY.md](SECURITY.md) | O que sai da máquina para onde; como reportar vulnerabilidade. |
+| [CHANGELOG.md](CHANGELOG.md) | Histórico de versões. Toda mudança relevante entra em `[Não lançado]`. |
+
+## 12. Como continuar o desenvolvimento
+
+1. **Atualize e confira o estado:** `git fetch origin && git switch main && git pull`; leia [PROJECT_STATUS.md](PROJECT_STATUS.md).
+2. **Crie um branch** com nome descritivo (`git switch -c <assunto>`), a partir do `main` atualizado.
+3. **Uma mudança por vez.** Rode os testes pertinentes antes de abrir o pull request (seção 10). Para mudança no Linux, `cargo test`, `clippy -D warnings` e `fmt --check` precisam estar limpos — o CI os trata como erro.
+4. **Pull request** seguindo `.github/pull_request_template.md` (*O que muda* / *Como testei*). Atualize o `CHANGELOG.md` em `[Não lançado]`. Diga o que **não** foi testado.
+5. **CI verde, então merge:** `gh pr merge <número> --merge`. Não faça squash nem rebase. O mantenedor acompanha o CI por conta própria — não gaste esforço consultando o status em loop; use uma única espera (`gh pr checks <número> --watch`) e siga trabalhando.
+6. **Versão nova do Windows:** suba `VERSION` em `driverprecision.py`, crie a seção `## [X.Y.Z] - data` no `CHANGELOG.md` (as notas da release saem dali) e faça o merge. O workflow publica sozinho depois do CI e da Integração, se a release ainda não existir.
+7. **Versão nova do Linux:** suba `version` em `linux/Cargo.toml`, atualize o `CHANGELOG.md`, faça o merge, espere o "Rust (Linux)" ficar verde e dispare `gh workflow run release-linux.yml` (ou envie a tag `linux-vX.Y.Z`).
+8. **Documente o que mudou.** Se a mudança altera comportamento, ajuste também `docs/COMO-FUNCIONA.md`, `linux/README.md` e `PROJECT_STATUS.md`. Documentação que contradiz o código é tratada como defeito.
+
+Dúvida que só o mantenedor resolve (escopo, visual, prioridade, qualquer operação destrutiva): **pergunte antes**, e nunca "resolva" apagando ou reescrevendo.
