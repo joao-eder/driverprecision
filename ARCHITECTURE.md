@@ -15,9 +15,9 @@ O DriverPrecision existe hoje em **duas implementações no mesmo repositório**
 |---|---|---|
 | Linguagem | Python 3.10+ (só biblioteca padrão) + Tkinter/ttk | Rust (edition 2021, MSRV 1.85) + `egui`/`eframe` 0.38 |
 | Onde fica | raiz do repositório (`driverprecision*.py`) | pasta [`linux/`](linux/README.md) |
-| Versão publicada | v1.6.1 (tag `v1.6.1`) | v0.2.1 (tag `linux-v0.2.1`) |
-| Tamanho [conferido] | 7 módulos, 6.647 linhas; 8 arquivos de teste, 2.967 linhas | 4 crates, 8 arquivos, 4.541 linhas |
-| Entrega | `DriverPrecision.exe` (PyInstaller) | `driverprecision_0.2.1-1_amd64.deb` |
+| Versão publicada | v1.6.1 (tag `v1.6.1`) | v0.2.2 (tag `linux-v0.2.2`) |
+| Tamanho [conferido] | 7 módulos, 6.647 linhas; 8 arquivos de teste, 2.967 linhas | 4 crates, 8 arquivos, 4.857 linhas |
+| Entrega | `DriverPrecision.exe` (PyInstaller) | `driverprecision_0.2.2-1_amd64.deb` |
 | Telas | Drivers, Jogos, Otimização, Escritório, Saúde do PC | Saúde do PC, Drivers e firmware, Jogos, Otimização |
 
 As duas compartilham o visual (paleta, menu lateral, tabela com categorias) e os **princípios de segurança** (leitura livre, escrita com confirmação, original guardado antes de mudar, nenhum comando por shell), mas **não compartilham código**. A versão em Python é a que está em produção no Windows; a versão em Rust é a base da próxima versão nas três plataformas (Windows, Linux, macOS).
@@ -92,14 +92,14 @@ Cada aba roda o trabalho longo em uma thread própria (`Aba.trabalhar`) e manda 
 
 ### 3.1 Crates [conferido]
 
-Workspace em `linux/Cargo.toml` (versão única `0.2.1`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`).
+Workspace em `linux/Cargo.toml` (versão única `0.2.2`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`).
 
 | Crate | Arquivos | Responsabilidade | O que não faz |
 |---|---|---|---|
 | `dp-core` | `lib.rs` (223) | `Nivel`, `Resultado`, `Relatorio` e regras puras (limiar de espaço em disco, de memória, saúde e ciclos de bateria). | Nenhuma chamada de sistema; não depende de `dp-platform`. |
 | `dp-platform` | `lib.rs` (242), `linux/mod.rs` (148), `linux/checks.rs` (1.777), `linux/paginas.rs` (703) | A trait `Fonte` e o Linux sobre ela: as 15 verificações de Saúde e os coletores de Drivers, Jogos e Otimização. | Nada de interface; nada com privilégio. |
 | `driverprecision` | `main.rs` (88), `gui.rs` (1.055) | O binário do usuário: a janela (`egui`) e a linha de comando, os dois sobre os mesmos coletores. | Regras e ações privilegiadas. |
-| `dp-priv` | `main.rs` (305) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações sobre `apt-get`, `fwupdmgr` e `fstrim`, com registro para desfazer. | Qualquer coisa fora da lista fechada. |
+| `dp-priv` | `main.rs` (621) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações sobre `apt-get`, `fwupdmgr` e `fstrim`, com registro para desfazer; a parte que decide é testada com um executor falso. | Qualquer coisa fora da lista fechada. |
 
 ### 3.2 A trait `Fonte` — o ponto de teste [conferido]
 
@@ -153,15 +153,17 @@ driverprecision-priv (dp-priv)
    apt-get install|remove -y -- PACOTE...  │  fwupdmgr update  │  fstrim -av
 ```
 
-Intenção do desenho: a janela e a linha de comando **nunca** têm privilégio; só o helper tem, e ele só aceita a lista fechada. O plano de desfazer inverte `instalar` ↔ `remover` em ordem inversa do registro; firmware e TRIM não têm reverso.
+Intenção do desenho: a janela e a linha de comando **nunca** têm privilégio; só o helper tem, e ele só aceita a lista fechada. O plano de desfazer inverte `instalar` ↔ `remover` em ordem inversa do registro; firmware e TRIM não têm reverso. **Sem registro, nada executa** — em todas as ações. A ação que o programa chamado recusou (código de saída diferente de zero) sai do registro; se o processo morrer no meio, a entrada fica. O *Desfazer* tira do registro o que desfez e deixa nele só a etapa que falhou.
 
-> **Atenção (achado de 10/12/2026):** a implementação de `dp-priv` na v0.2.1 **não cumpre** parte deste contrato — repassa ao `apt-get` os verbos em português, inverte a direção duas vezes no desfazer, não zera o registro e ignora falha de registro em `firmware`/`trim`. Detalhes e reprodução em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam) e [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos). **[conferido por reprodução]**.
+> **Histórico (achado de 10/12/2026):** a implementação de `dp-priv` na v0.2.1 **não cumpria** parte deste contrato — repassava ao `apt-get` os verbos em português, invertia a direção duas vezes no desfazer, não zerava o registro e ignorava falha de registro em `firmware`/`trim`. Corrigido na v0.2.2 **[conferido por reprodução antes e depois]**. Detalhes em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
+>
+> **Como é testado sem privilégio:** `atender(args, registro, executor)` recebe o caminho do arquivo de registro e a função que roda o programa do sistema. O binário real passa `REGISTRO` e `executar` (`apt-get`, `fwupdmgr`, `fstrim`, sem shell); os 13 testes de unidade passam arquivo temporário e um executor que só anota as chamadas. O CI roda esses testes, mas não executa o `pkexec` — a chamada pela janela, com a senha, só é validada em uso.
 
 ### 3.4 Linha de comando e empacotamento [conferido]
 
 - `driverprecision` sem argumentos abre a janela (feature padrão `gui`); `--no-default-features` compila só a linha de comando, sem depender de X11/Wayland.
 - `linux/pacote.sh` monta o `.deb` só com `dpkg-deb`: `usr/bin/driverprecision`, `usr/bin/driverprecision-priv`, `.desktop`, ícones, política do polkit, README e licença. A versão vem do `Cargo.toml` (`cargo metadata`), então não diverge do código.
-- O `.deb` 0.2.1 declara dependência de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1` e `polkitd`.
+- O `.deb` 0.2.2 declara dependência de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1` e `polkitd`.
 
 ## 4. Integração contínua e releases [conferido nos workflows]
 
@@ -207,6 +209,6 @@ As decisões e as alternativas que ficaram para trás estão em [DECISIONS.md](D
 
 - `driverprecision.py` — funções de rede e de execução (`urlopen_seguro`, `_url_valida`, `_xml_seguro`, `_argv_seguro`, `_run`, `_exe_sistema`): qualquer mudança precisa de teste em `tests/test_integridade.py`.
 - `driverprecision_otimiza.py` — ordem *gravar backup → aplicar → conferir*: inverter essa ordem quebra a garantia de desfazer.
-- `linux/crates/dp-priv/src/main.rs` — roda como root; qualquer ação nova entra na lista fechada, com validação de argumento e teste de recusa.
+- `linux/crates/dp-priv/src/main.rs` — roda como root; qualquer ação nova entra na lista fechada de `atender`, com validação de argumento, teste de recusa e teste do caminho feliz pelo `Executor` falso. A janela mostra só a **última linha de stderr** quando a ação falha: escreva o erro inteiro nela.
 - `.github/workflows/release*.yml` — o portão é a barreira que impede publicar build sem CI; os PRs #9, #10 e #11 (08/12/2026) foram correções nele. Veja [TROUBLESHOOTING.md](TROUBLESHOOTING.md#release-não-sai-o-portão-negou).
 - `assets/` — `logo_88.png` é embutido no binário Linux (`include_bytes!`) e `logo*.png`/`logo.png` vão no `.deb`; `icone.ico` é o ícone do `.exe`.
