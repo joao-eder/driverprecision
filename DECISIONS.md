@@ -1,0 +1,198 @@
+# Decisões
+
+Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê, o que foi deixado de lado e onde a decisão está valendo. Formato inspirado em *architecture decision records*, sem numeração de arquivo.
+
+- **Situação:** **ativa** (vale hoje) · **substituída** (valia e foi trocada — o item que a substitui está indicado) · **pendente** (ainda não decidida).
+- **Fonte:** onde a decisão está documentada. **[conferido]** = verificado em 10/12/2026 no código ou executando; **[relatado]** = vem do CHANGELOG, do PR ou da conversa com o mantenedor.
+
+Índice: [D-01](#d-01) · [D-02](#d-02) · [D-03](#d-03) · [D-04](#d-04) · [D-05](#d-05) · [D-06](#d-06) · [D-07](#d-07) · [D-08](#d-08) · [D-09](#d-09) · [D-10](#d-10) · [D-11](#d-11) · [D-12](#d-12) · [D-13](#d-13) · [D-14](#d-14) · [D-15](#d-15) · [D-16](#d-16) · [D-17](#d-17) · [D-18](#d-18) · [D-19](#d-19) · [D-20](#d-20) · [D-21](#d-21)
+
+---
+
+<a id="d-01"></a>
+## D-01 — Precisão acima de cobertura: driver da peça, nunca genérico
+
+- **Decisão:** um driver só é recomendado se a fonte o liga ao Hardware ID ou ao modelo exato; na dúvida o status é `VERIFICAR`, nunca `ATUALIZAR`. Pacotes da própria Microsoft, ou que casam só no chip (`VEN&DEV` sem `SUBSYS`), não são recomendados.
+- **Contexto:** o programa promete "o driver correto de cada peça". Um driver errado instalado em silêncio é pior do que não recomendar.
+- **Justificativa:** um falso positivo quebra a máquina do usuário; um falso negativo só deixa ele conferir na mão.
+- **Alternativas consideradas:** recomendar o pacote mais novo que case com o chip (mais cobertura, menos precisão) — rejeitada.
+- **Consequências:** mais trabalho por fabricante (catálogo do modelo, `SUBSYS`, lista de Hardware IDs suportados); relatório com uma categoria `VERIFICAR`.
+- **Situação:** ativa. **Fonte:** [CONTRIBUTING.md](CONTRIBUTING.md), regras 1 e 2; CHANGELOG 1.4.1. **[relatado]**
+
+<a id="d-02"></a>
+## D-02 — BIOS e firmware nunca são verificados, baixados nem instalados (Windows)
+
+- **Decisão:** o programa do Windows não verifica atualização, não baixa e não instala BIOS nem firmware de nenhuma marca, nem pela linha de comando. A versão instalada aparece só na Saúde do PC, com a orientação de atualizar pelo site do fabricante.
+- **Contexto:** o risco de interromper uma atualização de BIOS (corte de energia, notebook sem carregador) é alto e irreversível.
+- **Evolução (decisões substituídas):** na 1.0.0 o firmware nunca era instalado *automaticamente*; na 1.4.1 passou a "só avisar" (versão instalada × disponível); na 1.4.5 a comparação foi removida de vez. Firmwares oferecidos pelo Windows Update como "driver" (caso real de 1.4.3) seguem a mesma regra.
+- **Consequências:** menos conveniência, risco zero nesse ponto. No Linux, **firmware de periférico pelo LVFS (`fwupdmgr`) é atualizado** com a senha do usuário — é um canal assinado e reversível por design, diferente de BIOS.
+- **Situação:** ativa. **Fonte:** CHANGELOG 1.4.1, 1.4.3 e 1.4.5; [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md#como-identifica). **[relatado]**
+
+<a id="d-03"></a>
+## D-03 — Só a biblioteca padrão do Python + ferramentas nativas do Windows
+
+- **Decisão:** a versão Windows não usa pacote de terceiro em tempo de execução; chama PowerShell, `expand.exe`, `pnputil`, `msiexec`, `powercfg` e `bcdedit`.
+- **Justificativa:** `.exe` pequeno e auditável; menos superfície de ataque e de quebra por dependência.
+- **Alternativas:** bibliotecas de WMI/registro de terceiros; empacotar ferramentas externas — rejeitadas.
+- **Consequências:** o código de sistema operacional é maior e específico do Windows; os testes fora do Windows precisam de um `winreg` falso (`tests/winreg_falso.py`).
+- **Situação:** ativa. **Fonte:** [CONTRIBUTING.md](CONTRIBUTING.md), regra 3. **[conferido: nenhum pacote de terceiro nos imports dos 7 módulos]**
+
+<a id="d-04"></a>
+## D-04 — Nenhum comando por shell; todo download validado antes de rodar
+
+- **Decisão:** `subprocess` só com lista de argumentos e `shell=False`; executável vem de dentro do pacote baixado (com assinatura conferida) ou de `_exe_sistema()`. Todo arquivo baixado é conferido por hash publicado pela fonte e/ou assinatura Authenticode antes de ser executado. A mesma regra vale no Rust (`std::process::Command` com argumentos, nunca shell).
+- **Contexto:** nomes de arquivos e campos de catálogo vêm da rede e não são confiáveis.
+- **Justificativa:** sem shell não há como um nome virar comando; com hash + assinatura, um pacote adulterado é descartado antes de rodar.
+- **Alternativas:** montar a linha de comando do descritor do fabricante como texto (o que era feito antes da 1.6.1) — rejeitada.
+- **Consequências:** as linhas `ExtractCommand`/`Install-Cmdline` do descritor Lenovo precisam ser interpretadas e validadas (`_argv_seguro`); pacote que dependa de helper não assinado é recusado.
+- **Situação:** ativa. **Fonte:** [CONTRIBUTING.md](CONTRIBUTING.md), regras 5 e 6; [SECURITY.md](SECURITY.md#execução-de-código); CHANGELOG 1.6.1. **[conferido nos nomes das funções]**
+
+<a id="d-05"></a>
+## D-05 — Original em disco antes de mudar; uma operação por vez
+
+- **Decisão:** todo ajuste grava o valor original em disco **antes** da primeira alteração; falha no meio devolve o que mudou; volta que falha mantém o backup para o *Desfazer*; backup corrompido é erro preservado. Instalar, otimizar e reparar são mutuamente exclusivos no programa inteiro. Arquivos de estado são gravados de forma atômica.
+- **Contexto (o que havia antes, substituído):** o backup era lido como "vazio" quando corrompido (e o original se perdia); duas telas podiam rodar juntas e gravar o mesmo arquivo de backup; várias chamadas ignoravam o código de saída.
+- **Justificativa:** o programa promete que tudo pode ser desfeito; a promessa só vale se o original estiver seguro antes de qualquer mudança.
+- **Alternativas:** contar só com o ponto de restauração do Windows — rejeitada porque ele depende de a Proteção do sistema estar ligada, e o programa não a altera.
+- **Consequências:** chamadas a `powercfg`, `bcdedit`, PowerShell e registro passam a verificar o código de saída; o usuário vê "há uma operação em andamento" se pedir duas coisas ao mesmo tempo.
+- **Situação:** ativa. No Linux, a mesma ideia existe como **intenção** (registro antes de executar em `dp-priv`), mas a implementação da v0.2.1 não a cumpre em todos os caminhos — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos). **Fonte:** CHANGELOG 1.6.1; PR #1. **[relatado; a parte Linux foi conferida por reprodução]**
+
+<a id="d-06"></a>
+## D-06 — Interface própria em Tkinter (tema escuro, menu lateral)
+
+- **Decisão:** a interface do Windows é feita só com `tkinter`/`ttk` (tema `clam`), com paleta, menu lateral e widgets desenhados pelo projeto (`driverprecision_tema.py`).
+- **Contexto:** a 1.3.0 substituiu abas pequenas por uma janela com menu lateral; a 1.3.2 acrescentou a logo.
+- **Justificativa:** manter a regra D-03 (sem dependências) e ter a mesma cara entre as plataformas.
+- **Consequências:** o visual é definido no código, e a versão Linux copia os mesmos valores de cor. Mudar a paleta no Windows sem avisar deixa as duas versões diferentes.
+- **Situação:** ativa. **Fonte:** CHANGELOG 1.3.0 e 1.3.2. **[conferido: `driverprecision_tema.py` e a paleta em `linux/crates/driverprecision/src/gui.rs`]**
+
+<a id="d-07"></a>
+## D-07 — Rust puro com `egui`/`eframe`, não Tauri e não front web
+
+- **Decisão:** a nova versão é escrita em Rust com a interface em `egui`/`eframe`. Tauri (com front em web) fica como opção só se um dia existir aplicativo mobile ou painel remoto — e, nesse caso, só a interface muda.
+- **Contexto:** o mantenedor perguntou (07/12/2026) entre "Rust puro ou Tauri 2.0" e citou Rust + Next.js.
+- **Justificativa:** o que lê o sistema (`smartctl`, `journalctl`, `systemd`, `fwupd`) e as regras são reaproveitáveis inteiros com qualquer interface; `egui` não traz runtime de navegador nem toolchain de Node.
+- **Alternativas consideradas:** Tauri 2 + front web; Next.js com backend Rust — deixadas para o caso mobile/painel remoto.
+- **Consequências:** a janela precisa das bibliotecas de desenvolvimento do X11/Wayland para compilar; a feature `gui` é opcional (`--no-default-features`) para servidores e CI mínimo.
+- **Situação:** ativa. **Fonte:** conversa com o mantenedor (07/12/2026, 15:29–15:33); [README](README.md#roadmap). **[relatado]**
+
+<a id="d-08"></a>
+## D-08 — Ordem das plataformas: Linux primeiro, depois Windows, depois macOS
+
+- **Decisão:** a reescrita em Rust começa pelo Linux (Ubuntu 24.04, `.deb`); em seguida o Windows (substituindo a versão em Python) e o macOS. As três compartilham `dp-core` e trocam só a camada de plataforma.
+- **Contexto:** o mantenedor passou a trabalhar numa máquina Linux e quer o produto nas três plataformas com um só código.
+- **Justificativa:** o Linux permitia começar com leitura somente (risco zero) e validar a arquitetura antes de mexer na versão que está em produção.
+- **Consequências:** a versão Python do Windows continua recebendo correções até o port; os testes de integridade dela são a especificação do núcleo Rust (D-18).
+- **Situação:** ativa. **Fonte:** conversa com o mantenedor (07/12/2026, 15:13 e 15:31; 08/12/2026, 10:21); [SECURITY.md](SECURITY.md#roadmap). **[relatado]**
+
+<a id="d-09"></a>
+## D-09 — Versão Linux em Python/Tkinter no branch `linux`
+
+- **Decisão (substituída):** antes da reescrita em Rust, o próprio mantenedor havia começado uma versão Linux em Python/Tkinter, gravada no branch `linux` (3 commits de 03/12/2026 fora do `main`: "Versão para Linux: mesma janela, motor próprio e testes em Linux real", "Linux: arquivos lidos por último, Lutris pelo Flathub, só Ubuntu 24.04+", "Teste de distribuições…").
+- **Situação:** **substituída por D-07/D-08.** O branch foi mantido intacto e **não foi mesclado** no `main`; o mantenedor considerou que não valia aproveitar o código em Tkinter (08/12/2026).
+- **O que ele contém [conferido]:** cerca de 9.800 linhas de Python (`driverprecision_linux*.py`) e um workflow próprio (`integracao_linux.yml`); ponto de partida comum com o `main` é a tag `v1.6.0`.
+- **Como consultar:** `git log origin/linux`, `git show origin/linux:driverprecision_linux.py`. Não apagar o branch sem autorização do mantenedor.
+- **Fonte:** repositório Git; conversa com o mantenedor (08/12/2026, 08:47). **[conferido]**
+
+<a id="d-10"></a>
+## D-10 — Camadas do Rust: núcleo puro, plataforma atrás de uma trait, interface como função do estado
+
+- **Decisão:** `dp-core` sem chamada de sistema; `dp-platform` com a trait `Fonte` e uma implementação por sistema operacional; a interface só desenha o estado e chama casos de uso; a ação privilegiada num binário separado.
+- **Justificativa:** regras e leituras testáveis em qualquer máquina com uma fonte falsa; um sistema operacional novo = uma implementação nova de `Fonte`.
+- **Alternativas:** chamar `std::fs`/`Command` direto nas verificações — rejeitada: tornaria os testes dependentes da máquina.
+- **Consequências:** toda verificação nova recebe `&dyn Fonte` e vem com um caso de teste com saída falsa; a feature `gui` é opcional.
+- **Situação:** ativa. **Fonte:** [linux/README.md](linux/README.md#layout); PR #2; [ARCHITECTURE.md](ARCHITECTURE.md#32-a-trait-fonte--o-ponto-de-teste-conferido). **[conferido]**
+
+<a id="d-11"></a>
+## D-11 — Privilégio no Linux: binário separado, lista fechada de ações, registro antes de executar
+
+- **Decisão:** a janela e a linha de comando rodam como usuário comum. O que muda o sistema vai pelo `driverprecision-priv`, chamado por `pkexec` (polkit pede a senha, política `com.driverprecision.priv`, `auth_admin_keep`). O helper aceita só `instalar`, `remover`, `firmware`, `trim` e `desfazer`, valida nomes de pacote e registra cada ação em `/var/lib/driverprecision/acoes.json` antes de executar; *Desfazer* inverte `instalar` ↔ `remover` na ordem inversa.
+- **Contexto:** no Windows o programa inteiro roda como administrador (UAC). No Linux isso seria `sudo` na janela inteira.
+- **Justificativa:** o pedaço que roda como root fica mínimo e auditável; sem registro não há como desfazer.
+- **Alternativas:** rodar a janela com `sudo`; um serviço de sistema (daemon) — rejeitadas.
+- **Consequências:** o `.deb` instala dois binários e uma política do polkit; o CI não executa o `pkexec`, então o caminho feliz do helper **não é coberto pelo CI** — só a recusa de injeção.
+- **Situação:** ativa como desenho. **Não cumprida na v0.2.1** na implementação (verbos em português para o `apt-get`, inversão dupla no desfazer, registro não zerado, falha de registro ignorada em `firmware`/`trim`) — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos). **Fonte:** PR #6; [linux/README.md](linux/README.md#páginas-e-ações-modelo-de-privilégio); reprodução em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). **[conferido por reprodução]**
+
+<a id="d-12"></a>
+## D-12 — "Não se aplica" em vez de "OK"
+
+- **Decisão:** ferramenta que não existe ou não responde no Linux resulta em "não se aplica", nunca em "OK".
+- **Justificativa:** não se afirma que está tudo bem sem ter olhado.
+- **Consequências:** a contagem do resultado geral separa o que foi verificado do que não pôde ser.
+- **Situação:** ativa. **Fonte:** [linux/README.md](linux/README.md#verificações-v021). **[conferido: `dp_core::Nivel::conta_para_o_geral`]**
+
+<a id="d-13"></a>
+## D-13 — Mesma identidade visual do Windows no Linux; só sai o que não tem sentido no Linux
+
+- **Decisão:** a janela do Linux reproduz a do Windows (paleta, menu lateral com a logo, tabela com cabeçalho e categorias, mensagem colorida, botões na base). Ficam de fora apenas as áreas que não existem no Linux (por enquanto, os "Reparos" da Saúde). As telas **Drivers** e **Jogos** existem, com outro conteúdo: firmware (LVFS) e drivers recomendados pelo Ubuntu; componentes de jogo como pacotes do sistema.
+- **Contexto (decisões anteriores, substituídas):** o mantenedor chegou a sugerir que Drivers e Jogos "não fazem sentido" no Linux (07/12/2026) e estranhou a primeira versão da janela ("parecido mas feio", 08/12/2026); a resposta foi refazer o front olhando o do Windows.
+- **Consequências:** a paleta está duplicada (`driverprecision_tema.py` e `gui.rs`) e deve ser mantida em par.
+- **Situação:** ativa. **Fonte:** conversa com o mantenedor (08/12/2026, 09:18 e 09:30); PR #6. **[relatado; paleta conferida]**
+
+<a id="d-14"></a>
+## D-14 — Validar o Linux em uso antes de começar o Windows em Rust
+
+- **Decisão:** fechar o Linux inteiro, o mantenedor testar no uso ("verificando tudo"), e só então começar o port do Windows para Rust.
+- **Situação:** ativa. **O teste em uso da v0.2.1 ainda não aconteceu** (o computador foi desligado em 08/12/2026 antes disso) — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).
+- **Fonte:** conversa com o mantenedor (08/12/2026, 10:18 e 10:21). **[relatado]**
+
+<a id="d-15"></a>
+## D-15 — Releases Linux separadas (`linux-vX.Y.Z`) e não marcadas como prévia
+
+- **Decisão:** a versão Linux é publicada em release própria, com nome `linux-vX.Y.Z` tirado do `Cargo.toml`, sem ser prévia.
+- **Evolução:** o PR #5 criou o workflow publicando como **prévia**; o `.deb` ficou escondido e sem link. O PR #7 trocou isso: releases Linux deixam de ser criadas com `--prerelease`, o README ganhou a seção *Download* e a `linux-v0.2.0` foi editada à mão. **A decisão original (prévia) está substituída.**
+- **Justificativa:** quem entra na página do repositório precisa achar o pacote.
+- **Consequências:** a release "Latest" do repositório passa a ser a do Linux enquanto não sair uma versão nova do Windows; o badge de versão do README segue a Latest.
+- **Situação:** ativa. **Fonte:** PR #5 e PR #7; `.github/workflows/release-linux.yml`. **[conferido]**
+
+<a id="d-16"></a>
+## D-16 — Portão de release: CI aprovado no commit, aceitando ancestral
+
+- **Decisão atual:** nenhuma release (Windows ou Linux) é publicada sem o CI correspondente aprovado **no commit ou em um ancestral** (até 6 níveis, caminhando de verdade pelos pais). A conferência compara o `headSha` das últimas 30 execuções **localmente**, com até 6 tentativas de 30 s.
+- **Justificativa:** `gh run list --commit SHA` devolve vazio neste repositório mesmo para commit com execução verde; a listagem indexa com atraso; e um commit que só muda documentação ou workflow nunca dispara o CI do Rust (filtro de caminho), o que bloquearia a release para sempre.
+- **Evolução (decisões substituídas):**
+  1. CI aprovado **no mesmo commit** (PR #1, v1.6.1) — regra original, mantida para código de aplicativo.
+  2. Até 6 tentativas de 30 s (PR #9) — mantida.
+  3. Ancestral "imediato" calculado com `head -n 6` sobre `git log` (PR #10) — **substituída**: o comando só devolvia 2 linhas, então o portão nunca passava do avô.
+  4. Caminhada real pelos pais + comparação local de `headSha` (PR #11) — **vigente**.
+- **Consequências:** o portão fica mais tolerante com commits de documentação, mas código de aplicativo só publica com CI verde no commit exato em que mudou.
+- **Situação:** ativa. **Fonte:** PR #9, #10 e #11; `.github/workflows/release.yml` e `release-linux.yml`. **[conferido no código dos workflows]**
+
+<a id="d-17"></a>
+## D-17 — `.deb` montado com `dpkg-deb` puro
+
+- **Decisão:** o pacote Linux é montado por `linux/pacote.sh` usando só `dpkg-deb`, sem `debhelper`/`dpkg-buildpackage`; a versão vem do `Cargo.toml` via `cargo metadata`.
+- **Contexto (substituído):** o plano inicial do `linux/README.md` previa `dpkg-buildpackage`.
+- **Justificativa:** menos dependências de build; a versão nunca diverge do código.
+- **Consequências:** o pacote não tem scripts de maintainer (pré/pós-instalação); a pasta `/var/lib/driverprecision` é criada pelo próprio helper em tempo de execução.
+- **Situação:** ativa. **Fonte:** PR #5; `linux/pacote.sh`. **[conferido]**
+
+<a id="d-18"></a>
+## D-18 — Os testes de integridade do Python são a especificação do núcleo Rust
+
+- **Decisão:** `tests/test_integridade.py` (backup transacional, exclusividade, download confinado, HTTPS e domínios, comandos sem shell, extração de `.zip`) descreve os contratos que a reescrita em Rust tem de cumprir. Mudar um comportamento dali é decisão de projeto, não refatoração.
+- **Justificativa:** o contrato fica executável, e o port não depende de ninguém lembrar da conversa.
+- **Situação:** ativa. **Fonte:** [CONTRIBUTING.md](CONTRIBUTING.md), regra 8; [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md#desenvolvimento). **[conferido: 38 testes no arquivo]**
+
+<a id="d-19"></a>
+## D-19 — Cadeia de build verificável: actions e dependências fixadas por hash
+
+- **Decisão:** as actions dos workflows são referenciadas pelo hash do commit; `requirements-build.txt` e `requirements-dev.txt` trazem o hash de cada arquivo do PyPI e são instalados com `--require-hashes`; `pip-audit` roda no CI.
+- **Justificativa:** a tag de uma action é móvel; um tag novo numa dependência não muda o build sem revisão.
+- **Situação:** ativa. **Fonte:** PR #1; comentários nos workflows. **[conferido]**
+
+<a id="d-20"></a>
+## D-20 — Fluxo de trabalho no GitHub: branch + pull request, CI verde antes do merge
+
+- **Decisão:** toda mudança entra por branch e pull request; o merge só acontece com o CI verde, por **merge commit** (`gh pr merge --merge`), preservando os commits do branch no histórico.
+- **Justificativa:** o CI roda no pull request antes de o código chegar ao `main`; o merge commit mantém rastreável o que entrou em cada PR.
+- **Consequências:** nada é enviado direto ao `main`. A 1ª a 11ª mudança do repositório entraram assim **[conferado: 11 PRs, todos mergeados com merge commit]**.
+- **Situação:** ativa. **Fonte:** regra do mantecedor (conversa de desenvolvimento); histórico do repositório. **[relatado]**
+
+<a id="d-21"></a>
+## D-21 — A máquina do desenvolvedor é a máquina de trabalho
+
+- **Decisão:** o desenvolvimento acontece no computador de trabalho/produção do mantenedor (Ubuntu 24.04). Durante o desenvolvimento **nada é instalado nem alterado no sistema**; testes em Windows real rodam no GitHub Actions; a janela do Linux é compilada contra um sysroot temporário com as bibliotecas de desenvolvimento (ver [linux/README.md](linux/README.md#libs-de-desenvolvimento-da-janela-uma-vez)).
+- **Justificativa:** declarada pelo mantenedor no início do trabalho ("esta é minha máquina de produção, cuidado").
+- **Consequências:** operações que peçam senha ou mudem o sistema não são testadas localmente durante o desenvolvimento; dependem do CI ou do teste em uso do mantenedor.
+- **Situação:** ativa. **Fonte:** conversa com o mantenedor (07/12/2026, 14:43). **[relatado]**

@@ -1,0 +1,212 @@
+# Arquitetura
+
+Como o DriverPrecision é organizado por dentro: componentes, fluxos, integrações e as decisões que explicam o formato atual. Para o estado do projeto, veja [PROJECT_STATUS.md](PROJECT_STATUS.md); para o porquê de cada escolha, [DECISIONS.md](DECISIONS.md).
+
+Marcadores usados neste documento:
+
+- **[conferido]** — verificado em 10/12/2026 lendo o código ou executando o comando, no `main` daquela data.
+- **[relatado]** — vem do [CHANGELOG](CHANGELOG.md), dos PRs ou da conversa de desenvolvimento; não foi reexecutado nessa data.
+
+## 1. Visão geral
+
+O DriverPrecision existe hoje em **duas implementações no mesmo repositório**, com a mesma cara e o mesmo propósito:
+
+| | Windows | Linux |
+|---|---|---|
+| Linguagem | Python 3.10+ (só biblioteca padrão) + Tkinter/ttk | Rust (edition 2021, MSRV 1.85) + `egui`/`eframe` 0.38 |
+| Onde fica | raiz do repositório (`driverprecision*.py`) | pasta [`linux/`](linux/README.md) |
+| Versão publicada | v1.6.1 (tag `v1.6.1`) | v0.2.1 (tag `linux-v0.2.1`) |
+| Tamanho [conferido] | 7 módulos, 6.647 linhas; 8 arquivos de teste, 2.967 linhas | 4 crates, 8 arquivos, 4.541 linhas |
+| Entrega | `DriverPrecision.exe` (PyInstaller) | `driverprecision_0.2.1-1_amd64.deb` |
+| Telas | Drivers, Jogos, Otimização, Escritório, Saúde do PC | Saúde do PC, Drivers e firmware, Jogos, Otimização |
+
+As duas compartilham o visual (paleta, menu lateral, tabela com categorias) e os **princípios de segurança** (leitura livre, escrita com confirmação, original guardado antes de mudar, nenhum comando por shell), mas **não compartilham código**. A versão em Python é a que está em produção no Windows; a versão em Rust é a base da próxima versão nas três plataformas (Windows, Linux, macOS).
+
+```
+repositório/
+├── driverprecision.py            núcleo Windows: inventário, fontes de driver, avaliação, download, instalação, CLI
+├── driverprecision_gui.py        janela principal (tela Drivers)
+├── driverprecision_abas.py       abas Jogos, Otimização, Escritório e Saúde
+├── driverprecision_jogos.py      componentes de jogos
+├── driverprecision_otimiza.py    motor de ajustes do Windows (backup transacional, aplicar, desfazer)
+├── driverprecision_saude.py      diagnóstico e reparos da Saúde do PC
+├── driverprecision_tema.py       tema escuro, menu lateral e widgets
+├── tests/                        testes de unidade e a integração em Windows real
+├── linux/                        versão em Rust (workspace Cargo de 4 crates)
+│   └── pacote/                   .desktop e política do polkit que vão no .deb
+├── docs/                         COMO-FUNCIONA.md e capturas de tela
+├── assets/                       logo e ícone
+└── .github/workflows/            CI, integração e releases (5 workflows)
+```
+
+## 2. Windows (Python)
+
+### 2.1 Módulos [conferido]
+
+| Módulo | Linhas | Responsabilidade |
+|---|---|---|
+| `driverprecision.py` | 2.386 | Núcleo. Inventário do hardware (PowerShell/WMI), fontes de driver (Lenovo, Dell, HP, NVIDIA, AMD, Windows Update, Catálogo da Microsoft), avaliação de cada dispositivo, download e validação (hash + assinatura), instalação, linha de comando (`scan`, `auto`, `baixar`, `instalar`), escrita atômica, rede restrita e a trava "uma operação por vez". |
+| `driverprecision_gui.py` | 425 | Janela principal: elevação para administrador (`runas`), a tela **Drivers** (fluxo *Verificar agora* → lista marcada → *Instalar*) e a montagem das cinco páginas no menu lateral. |
+| `driverprecision_abas.py` | 670 | As demais páginas: `AbaJogos`, `AbaOtimizacao` (usada duas vezes: perfis `jogos` e `escritorio`) e `AbaSaude`. A classe base `Aba` roda o trabalho em uma thread e devolve o resultado para a thread da interface por uma fila (`trabalhar` → `_poll`). |
+| `driverprecision_jogos.py` | 551 | Componentes que os jogos precisam (Visual C++, DirectX legado, .NET, XNA, OpenAL, WebView2…): verificação no registro/arquivos, download, conferência de assinatura e instalação. |
+| `driverprecision_otimiza.py` | 1.671 | Motor dos ajustes do Windows. Os ajustes são **dados** (listas `REG`, `NET_CLASS` etc.), não código espalhado; aplicar, desfazer e o estado (Ativo/Padrão/Parcial) são genéricos. Backup transacional em `%LOCALAPPDATA%\DriverPrecision\otimizacao_backup.json`. |
+| `driverprecision_saude.py` | 586 | Diagnóstico só de leitura (um script PowerShell) + avaliação em itens com dica + reparos (DNS, fila de impressão, temporários, `chkdsk`, `sfc`, `DISM`, rede). |
+| `driverprecision_tema.py` | 358 | Visual: paleta, menu lateral com ícones, widgets de lista/log, barra de título escura. Só `tkinter`/`ttk`. |
+
+### 2.2 Camadas e dependências entre módulos [conferido pelos imports]
+
+- `driverprecision.py` só importa outro módulo do projeto em um lugar: dentro do `main()`, para abrir a janela (`driverprecision_gui.run_gui`) quando é chamado sem comando. O núcleo não depende da interface.
+- `driverprecision_gui` → `driverprecision`, `driverprecision_abas`, `driverprecision_tema`.
+- `driverprecision_abas` → os quatro módulos de domínio + tema.
+- `driverprecision_jogos`, `_otimiza`, `_saude`, `_tema` → `driverprecision` (compartilham `log`, `trabalho_exclusivo`, `_gravar_atomico`, `_run`/`_exe_sistema`, `is_admin`).
+
+Ou seja: o núcleo é a base, os domínios (jogos, otimização, saúde) ficam sobre ele, e a interface é a última camada. A interface **não** chama PowerShell nem grava no registro diretamente: sempre passa pelas funções do domínio.
+
+### 2.3 Fluxos principais
+
+**Verificar e instalar drivers** [relatado em COMO-FUNCIONA; nomes conferidos no código]
+
+1. `inventario()` — PowerShell/WMI: fabricante, modelo, SKU, placa-mãe, BIOS, build e, por dispositivo, Hardware IDs e driver em uso.
+2. Fontes, em ordem de confiança: catálogo do fabricante do PC (`fonte_lenovo`, `fonte_dell`, `fonte_hp`), site oficial da peça (`fonte_nvidia`, `fonte_amd`), Windows Update (`fonte_wu`) e Catálogo da Microsoft (`fonte_catalogo`).
+3. `avaliar()` classifica cada dispositivo (SEM DRIVER, INSTALAR, SUBSTITUIR, ATUALIZAR, VERIFICAR, GENÉRICO, OK) usando `id_match`, `especificidade`, `estavel` e as regras por tipo de peça.
+4. `baixar_um()` baixa por HTTPS, confere hash e assinatura Authenticode; `instalar_um()` executa o instalador por **lista de argumentos, sem shell** (`_argv_seguro`), depois `conferir_versao()`.
+
+**Ajuste de otimização (transacional)** [relatado em CHANGELOG 1.6.1 e COMO-FUNCIONA]
+
+1. `dp.trabalho_exclusivo()` garante que só uma operação roda no programa inteiro.
+2. O valor original de cada chave é gravado no backup **antes** da primeira alteração.
+3. Aplica; se uma etapa falhar, devolve o que já tinha mudado; se a volta também falhar, o backup fica para o botão *Desfazer*.
+4. Backup corrompido é tratado como erro e preservado (nunca sobrescrito por "vazio").
+
+**Interface e threads** [conferido]
+
+Cada aba roda o trabalho longo em uma thread própria (`Aba.trabalhar`) e manda eventos para uma fila; o `_poll` da thread da interface esvazia a fila e atualiza a tela. Assim a janela nunca trava esperando PowerShell ou download.
+
+### 2.4 Estado em disco e rede [relatado em SECURITY.md e COMO-FUNCIONA.md]
+
+- `%LOCALAPPDATA%\DriverPrecision\` — cache das fontes, última verificação, relatório e backup da otimização.
+- Só HTTPS, sem redirecionamento para HTTP; domínio conferido para NVIDIA e AMD; XML dos catálogos sem DTD/entidades e com limite de tamanho.
+- O que sai da máquina (Hardware IDs, modelo, identificadores de produto) está tabulado em [SECURITY.md](SECURITY.md#rede).
+
+## 3. Linux (Rust)
+
+### 3.1 Crates [conferido]
+
+Workspace em `linux/Cargo.toml` (versão única `0.2.1`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`).
+
+| Crate | Arquivos | Responsabilidade | O que não faz |
+|---|---|---|---|
+| `dp-core` | `lib.rs` (223) | `Nivel`, `Resultado`, `Relatorio` e regras puras (limiar de espaço em disco, de memória, saúde e ciclos de bateria). | Nenhuma chamada de sistema; não depende de `dp-platform`. |
+| `dp-platform` | `lib.rs` (242), `linux/mod.rs` (148), `linux/checks.rs` (1.777), `linux/paginas.rs` (703) | A trait `Fonte` e o Linux sobre ela: as 15 verificações de Saúde e os coletores de Drivers, Jogos e Otimização. | Nada de interface; nada com privilégio. |
+| `driverprecision` | `main.rs` (88), `gui.rs` (1.055) | O binário do usuário: a janela (`egui`) e a linha de comando, os dois sobre os mesmos coletores. | Regras e ações privilegiadas. |
+| `dp-priv` | `main.rs` (305) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações sobre `apt-get`, `fwupdmgr` e `fstrim`, com registro para desfazer. | Qualquer coisa fora da lista fechada. |
+
+### 3.2 A trait `Fonte` — o ponto de teste [conferido]
+
+Toda leitura do sistema passa por `dp_platform::Fonte`:
+
+```rust
+fn ler(&self, caminho: &str) -> io::Result<String>;
+fn listar(&self, diretorio: &str) -> io::Result<Vec<String>>;
+fn comando(&self, programa: &str, args: &[&str]) -> io::Result<Saida>;   // sem shell, 20 s de timeout
+fn espaco(&self, caminho: &str) -> io::Result<Espaco>;
+fn tamanho(&self, diretorio: &str) -> u64;
+fn home(&self) -> Option<PathBuf>;
+```
+
+`FonteReal` é a implementação de produção. Os testes usam uma `FonteFalsa` com as saídas reais das ferramentas gravadas como texto, então **cada verificação é testável em qualquer máquina**, sem root e sem depender do estado do computador. Para somar uma verificação nova: escreva a função recebendo `&dyn Fonte`, registre-a em `VERIFICACOES` e acrescente um caso com uma saída falsa.
+
+Ferramentas externas invocadas pela leitura [conferido]: `dpkg-query`, `ubuntu-drivers`, `pro` (Ubuntu Pro), `timedatectl`, `systemd-analyze`, `systemctl`, `smartctl`, `powerprofilesctl`, além de `fwupdmgr`, `lsblk` e `journalctl`. Ferramenta que não existe ou não responde vira **"não se aplica"**, nunca "OK".
+
+### 3.3 Fluxos
+
+**Leitura (livre, sem senha)** [conferido]
+
+```
+janela (gui.rs)  ou  CLI (main.rs: saude | drivers | jogos | otimiza [--json])
+        │
+        ▼
+SaudeLinux / DriversLinux / JogosLinux / OtimizacaoLinux   (dp-platform::linux)
+        │  chamam a trait Fonte
+        ▼
+FonteReal: arquivo, listagem, comando sem shell (20 s), espaço em disco
+        │
+        ▼
+Resultado ──► Relatorio (dp-core: níveis e contagem do resultado geral)
+```
+
+Na janela, as verificações rodam em threads e entregam o resultado por canal (`Carrega` / `mpsc`); a janela só desenha o estado. O estado ativo de cada página é função dos dados, não de efeitos colaterais no desenho.
+
+**Ação privilegiada (pede senha)** [conferido, exceto onde indicado]
+
+```
+botão "Instalar <pacote>" / "Atualizar firmware" / "Desfazer"   (gui.rs)
+        │  std::process::Command::new("pkexec") /usr/bin/driverprecision-priv <ação> [pacote...]
+        ▼
+polkit: ação com.driverprecision.priv (auth_admin_keep) — senha do usuário
+        ▼
+driverprecision-priv (dp-priv)
+   instalar PACOTE... │ remover PACOTE... │ firmware │ trim │ desfazer │ ajuda
+        │  valida os nomes de pacote (letras, dígitos e . + - _ :; 1 a 20 pacotes)
+        │  registra a ação em /var/lib/driverprecision/acoes.json
+        ▼
+   apt-get install|remove -y -- PACOTE...  │  fwupdmgr update  │  fstrim -av
+```
+
+Intenção do desenho: a janela e a linha de comando **nunca** têm privilégio; só o helper tem, e ele só aceita a lista fechada. O plano de desfazer inverte `instalar` ↔ `remover` em ordem inversa do registro; firmware e TRIM não têm reverso.
+
+> **Atenção (achado de 10/12/2026):** a implementação de `dp-priv` na v0.2.1 **não cumpre** parte deste contrato — repassa ao `apt-get` os verbos em português, inverte a direção duas vezes no desfazer, não zera o registro e ignora falha de registro em `firmware`/`trim`. Detalhes e reprodução em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam) e [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos). **[conferido por reprodução]**.
+
+### 3.4 Linha de comando e empacotamento [conferido]
+
+- `driverprecision` sem argumentos abre a janela (feature padrão `gui`); `--no-default-features` compila só a linha de comando, sem depender de X11/Wayland.
+- `linux/pacote.sh` monta o `.deb` só com `dpkg-deb`: `usr/bin/driverprecision`, `usr/bin/driverprecision-priv`, `.desktop`, ícones, política do polkit, README e licença. A versão vem do `Cargo.toml` (`cargo metadata`), então não diverge do código.
+- O `.deb` 0.2.1 declara dependência de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1` e `polkitd`.
+
+## 4. Integração contínua e releases [conferido nos workflows]
+
+| Workflow | Nome no GitHub | Dispara quando | O que faz |
+|---|---|---|---|
+| `ci.yml` | CI | push em `main` e **todo pull request** | **Ubuntu 24.04**: `ruff format --check`, `ruff check`, `mypy` (como win32), Bandit, `pip-audit`, testes com cobertura (piso 40%). **Windows**: compila os 7 módulos e roda os testes no Python 3.10, 3.12 e 3.13; no 3.12 confere os hashes do `requirements-build.txt`. |
+| `integracao.yml` | Integração (Windows real) | push em `main` que toque em `driverprecision*.py`, `tests/**`, `assets/**`, `requirements-build.txt` ou nos workflows de integração/release; ou manual | Roda `tests/integracao_windows.py` em `windows-2022` e `windows-2025`: aplicar e desfazer cada ajuste, instalar componentes, consultar os catálogos, abrir a janela e o `.exe`. |
+| `release.yml` | Release | depois da Integração concluída em `main`; tag `v*.*.*`; ou manual | **Portão** (CI e Integração aprovados no commit ou em até 6 ancestrais, comparando `headSha` localmente, com 6 tentativas de 30 s) → testes → PyInstaller → `.exe`, `.zip` do código-fonte e `SHA256SUMS.txt` → cria a tag `vX.Y.Z` e a release. Pula se a release já existe. |
+| `rust.yml` | Rust (Linux) | push em `main` e PR que toquem em `linux/**` ou no próprio workflow; ou manual | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, build com e sem a janela, as 4 páginas no runner, recusa de injeção no helper, e o `.deb` montado e conferido. |
+| `release-linux.yml` | Release (Linux) | tag `linux-v*.*.*` ou manual | **Portão** (Rust aprovado no commit ou em ancestral) → `.deb` + `SHA256SUMS.txt` → release `linux-vX.Y.Z` se ainda não existir. |
+
+Consequências práticas desse desenho:
+
+- Um commit que só muda documentação **não** dispara `Integração` nem `Rust (Linux)` (filtro de caminho) — por isso os portões aceitam CI aprovado num ancestral.
+- `gh run list --commit SHA` devolve vazio neste repositório; os portões comparam o `headSha` localmente. Não "corrija" isso voltando a usar `--commit`.
+- Um PR que toque `linux/README.md` roda o CI do Rust (o caminho está em `linux/**`).
+- O `.exe` do Windows e o `.deb` do Linux só saem depois do CI verde correspondente; a release Linux é separada (`linux-vX.Y.Z`) porque as duas versões caminham em ritmo diferente.
+
+## 5. Dependências [conferido nos arquivos de configuração]
+
+| Onde | Dependências |
+|---|---|
+| Programa Windows | **Nenhuma** fora da biblioteca padrão (regra do projeto). |
+| Build do `.exe` | `pyinstaller==6.11.1`, `pillow==13.0.0` e as dependências condicionais do Windows (`pefile`, `pywin32-ctypes`…), todas com hash em `requirements-build.txt` (`pip install --require-hashes`). |
+| Qualidade (CI) | `ruff==0.14.14`, `mypy==2.4.1`, `bandit==1.9.4`, `coverage==7.18.0`, `pip-audit==2.10.1` (`requirements-dev.txt`). |
+| Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `serde`/`serde_json`, `libc`. Versões exatas travadas em `linux/Cargo.lock`. |
+| Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`; opcionais: `smartctl`, `fwupdmgr`, `ubuntu-drivers`, `pro`. |
+| Sistema (Linux, para compilar a janela) | `pkg-config`, `libx11-dev`, `libxcb1-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libfontconfig1-dev`. |
+| Sistema (Windows) | PowerShell, WMI, `powercfg`, `bcdedit`, `expand.exe`, `pnputil`, `msiexec`, Windows Update (API WUA). |
+
+As ações do GitHub estão fixadas por **hash de commit** nos workflows (não por tag móvel).
+
+## 6. Decisões arquiteturais
+
+As decisões e as alternativas que ficaram para trás estão em [DECISIONS.md](DECISIONS.md). As que mais afetam o dia a dia:
+
+1. **Regras fora do sistema operacional.** No Windows, os ajustes são dados e o motor é genérico; no Rust, `dp-core` não faz chamada de sistema e toda leitura passa por `Fonte`. É isso que permite testar tudo sem a máquina real.
+2. **Privilégio pelo menor pedaço possível.** No Windows, o programa inteiro sobe para administrador (UAC); no Linux, só `driverprecision-priv` tem privilégio, com lista fechada de ações.
+3. **Contratos viram testes.** No Windows, `tests/test_integridade.py` (38 testes) é a especificação da reescrita; no Rust, cada verificação tem um caso com `FonteFalsa`.
+4. **Release com portão.** Nada é publicado sem CI aprovado no commit que mudou o código.
+
+## 7. Onde mexer com cuidado
+
+- `driverprecision.py` — funções de rede e de execução (`urlopen_seguro`, `_url_valida`, `_xml_seguro`, `_argv_seguro`, `_run`, `_exe_sistema`): qualquer mudança precisa de teste em `tests/test_integridade.py`.
+- `driverprecision_otimiza.py` — ordem *gravar backup → aplicar → conferir*: inverter essa ordem quebra a garantia de desfazer.
+- `linux/crates/dp-priv/src/main.rs` — roda como root; qualquer ação nova entra na lista fechada, com validação de argumento e teste de recusa.
+- `.github/workflows/release*.yml` — o portão é a barreira que impede publicar build sem CI; os PRs #9, #10 e #11 (08/12/2026) foram correções nele. Veja [TROUBLESHOOTING.md](TROUBLESHOOTING.md#release-não-sai-o-portão-negou).
+- `assets/` — `logo_88.png` é embutido no binário Linux (`include_bytes!`) e `logo*.png`/`logo.png` vão no `.deb`; `icone.ico` é o ícone do `.exe`.
