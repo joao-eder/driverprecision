@@ -55,7 +55,7 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 - **Justificativa:** o programa promete que tudo pode ser desfeito; a promessa só vale se o original estiver seguro antes de qualquer mudança.
 - **Alternativas:** contar só com o ponto de restauração do Windows — rejeitada porque ele depende de a Proteção do sistema estar ligada, e o programa não a altera.
 - **Consequências:** chamadas a `powercfg`, `bcdedit`, PowerShell e registro passam a verificar o código de saída; o usuário vê "há uma operação em andamento" se pedir duas coisas ao mesmo tempo.
-- **Situação:** ativa. No Linux, a mesma ideia existe como **intenção** (registro antes de executar em `dp-priv`), mas a implementação da v0.2.1 não a cumpre em todos os caminhos — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos). **Fonte:** CHANGELOG 1.6.1; PR #1. **[relatado; a parte Linux foi conferida por reprodução]**
+- **Situação:** ativa. No Linux, a mesma ideia existe no helper `dp-priv`: toda ação é registrada antes de executar e **sem registro nada executa**. A v0.2.1 não cumpria isso em todos os caminhos; corrigido na v0.2.2 **[conferido por reprodução e por 13 testes de unidade]**, mas ainda não validado em uso com senha. **Fonte:** CHANGELOG 1.6.1; PR #1; PR #14. **[relatado; a parte Linux foi conferida por reprodução]**
 
 <a id="d-06"></a>
 ## D-06 — Interface própria em Tkinter (tema escuro, menu lateral)
@@ -110,8 +110,8 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 - **Contexto:** no Windows o programa inteiro roda como administrador (UAC). No Linux isso seria `sudo` na janela inteira.
 - **Justificativa:** o pedaço que roda como root fica mínimo e auditável; sem registro não há como desfazer.
 - **Alternativas:** rodar a janela com `sudo`; um serviço de sistema (daemon) — rejeitadas.
-- **Consequências:** o `.deb` instala dois binários e uma política do polkit; o CI não executa o `pkexec`, então o caminho feliz do helper **não é coberto pelo CI** — só a recusa de injeção.
-- **Situação:** ativa como desenho. **Não cumprida na v0.2.1** na implementação (verbos em português para o `apt-get`, inversão dupla no desfazer, registro não zerado, falha de registro ignorada em `firmware`/`trim`) — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos). **Fonte:** PR #6; [linux/README.md](linux/README.md#páginas-e-ações-modelo-de-privilégio); reprodução em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). **[conferido por reprodução]**
+- **Consequências:** o `.deb` instala dois binários e uma política do polkit; o CI não executa o `pkexec`. Para o caminho feliz do helper ainda assim ser testado, a parte que decide (`atender`) recebe o executor como parâmetro: os testes de unidade rodam com um executor falso, e o `cargo test` do CI os executa. O que o CI não cobre é a chamada pela janela, com a senha.
+- **Situação:** ativa como desenho. A implementação **não cumpria** na v0.2.1 (verbos em português para o `apt-get`, inversão dupla no desfazer, registro não zerado, falha de registro ignorada em `firmware`/`trim`); corrigido na v0.2.2 (PR #14), com o desfazer deixando no registro só a etapa que falhou. **Fonte:** PR #6; PR #14; [linux/README.md](linux/README.md#páginas-e-ações-modelo-de-privilégio); reprodução em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). **[conferido por reprodução antes e depois da correção]**
 
 <a id="d-12"></a>
 ## D-12 — "Não se aplica" em vez de "OK"
@@ -133,7 +133,7 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 ## D-14 — Validar o Linux em uso antes de começar o Windows em Rust
 
 - **Decisão:** fechar o Linux inteiro, o mantenedor testar no uso ("verificando tudo"), e só então começar o port do Windows para Rust.
-- **Situação:** ativa. **O teste em uso da v0.2.1 ainda não aconteceu** (o computador foi desligado em 08/12/2026 antes disso) — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).
+- **Situação:** ativa. **O teste em uso ainda não aconteceu** — nem na v0.2.1 (o computador foi desligado em 08/12/2026 antes disso), nem na v0.2.2 — ver [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).
 - **Fonte:** conversa com o mantenedor (08/12/2026, 10:18 e 10:21). **[relatado]**
 
 <a id="d-15"></a>

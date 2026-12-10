@@ -5,6 +5,7 @@ Problemas conhecidos, sintomas, causa confirmada, solução testada e como recup
 - **[conferido]** — reproduzido ou verificado em 10/12/2026.
 - **[relatado]** — descrito no [CHANGELOG](CHANGELOG.md) ou no pull request citado; não foi reexecutado nessa data.
 - **[não corrigido]** — a causa é conhecida, mas a correção ainda não foi feita.
+- **[corrigido na vX.Y.Z]** — a correção foi publicada nessa versão; o item fica para quem ainda usa uma anterior.
 
 - [Linux v0.2.1: botão Instalar e Desfazer não funcionam](#linux-v021-botão-instalar-e-desfazer-não-funcionam)
 - [Linux: "o app pode aplicar por você" (swappiness) — não existe essa ação](#linux-o-app-pode-aplicar-por-você-swappiness--não-existe-essa-ação)
@@ -26,9 +27,9 @@ Problemas conhecidos, sintomas, causa confirmada, solução testada e como recup
 
 ## Linux v0.2.1: botão Instalar e Desfazer não funcionam
 
-**[conferido por reprodução] [não corrigido]**
+**[conferido por reprodução] [corrigido na v0.2.2]** — se você usa a 0.2.2, veja *Correção aplicada*, adiante.
 
-**Sintoma.** Na janela, clicar em **Instalar \<pacote\>** (telas *Jogos* e *Drivers e firmware*) pede a senha e termina em erro, sem instalar nada. **Desfazer** não devolve o estado anterior.
+**Sintoma (na v0.2.1).** Na janela, clicar em **Instalar \<pacote\>** (telas *Jogos* e *Drivers e firmware*) pede a senha e termina em erro, sem instalar nada. **Desfazer** não devolve o estado anterior.
 
 **Causa confirmada** (helper `driverprecision-priv`, `linux/crates/dp-priv/src/main.rs` na v0.2.1 — reproduzido com `apt-get`/`fwupdmgr`/`fstrim` falsos que só anotam os argumentos, e depois com o `apt-get` real em modo simulação):
 
@@ -38,9 +39,9 @@ Problemas conhecidos, sintomas, causa confirmada, solução testada e como recup
 4. **`firmware` e `trim` ignoram a falha de registro** (`let _ = registrar(...)`). Só `instalar`/`remover` cumprem a regra "sem registro, não executa".
 5. **O registro não é legível para humanos.** O campo `quando` sai como `epoca:1796905064` (segundos desde 1970), não como data, embora o comentário do campo prometa "ISO 8601 local, só para o humano ler".
 
-Os itens 2 a 3 só ficam visíveis depois de corrigir o item 1. **Por que o CI não pegou:** o CI não executa o `pkexec`; ele testa apenas a recusa de injeção (`instalar 'pkg;rm'`), e os testes de unidade cobrem o plano de desfazer, não a função `desfazer`.
+Os itens 2 a 3 só ficam visíveis depois de corrigir o item 1. **Por que o CI não pegou:** o CI não executa o `pkexec`; ele testava apenas a recusa de injeção (`instalar 'pkg;rm'`), e os testes de unidade cobriam o plano de desfazer, não a função `desfazer`. Desde a 0.2.2 isso é coberto sem `pkexec`: a função que atende recebe o executor como parâmetro e 13 testes de unidade rodam o caminho feliz com um executor falso (ver *Correção aplicada*).
 
-**Enquanto não há correção.** O botão mostra o nome exato do pacote. Instale e remova pelo terminal:
+**Se você ainda usa a 0.2.1 (contorno).** Atualize para a 0.2.2, que corrige o defeito. Se não for possível: o botão mostra o nome exato do pacote. Instale e remova pelo terminal:
 
 ```bash
 sudo apt install <pacote>      # o que apareceria no botão "Instalar <pacote>"
@@ -49,7 +50,17 @@ sudo apt remove  <pacote>
 
 **Atualizar firmware** (`fwupdmgr update`) e o TRIM (`fstrim -av`) recebem argumentos válidos — **[conferido nos argumentos; não executados com senha em 10/12/2026]**.
 
-**Correção recomendada (para quem for mexer):** traduzir o verbo ao montar o comando do apt (ou guardar `install`/`remove` no registro), desfazer uma única vez usando o par `(ação, pacotes)` já invertido pelo plano, salvar o registro vazio quando o desfazer terminar com sucesso, tratar o `Result` do registro em `firmware`/`trim`, e acrescentar um teste que rode `desfazer` com um executor falsificável. Depois, subir a versão para 0.2.2.
+**Correção aplicada na v0.2.2** — **[conferido em 10/12/2026: 13 testes de unidade, reprodução com ferramentas falsas e com o `apt-get` real em modo simulação]**:
+
+1. O helper chama o apt com `install`/`remove` (o registro e as mensagens continuam em português).
+2. O *Desfazer* usa o par (ação, pacotes) já invertido pelo plano, uma única vez.
+3. O que foi desfeito sai do registro, inclusive firmware e TRIM, que não têm reverso. A etapa que falha (por exemplo, o apt recusou remover um pacote essencial) **continua no registro**, e o helper sai com código 1 e a mensagem `desfazer incompleto: N etapa(s) falharam...`; um *Desfazer* seguinte repete só ela.
+4. `firmware` e `trim` tratam a falha de registro como as outras ações: não executam nada.
+5. O campo `quando` traz data e hora locais no formato ISO 8601 (ex.: `2026-12-10T11:11:22-03:00`), calculadas pelo próprio sistema, sem biblioteca nova. Registros gravados pela 0.2.1 (`epoca:<segundos>`) continuam sendo lidos e desfazidos.
+6. A ação que o programa chamado recusou (o `apt-get` devolveu erro: pacote inexistente, sem rede…) sai do registro. Sem isso, um *Instalar* que falhou ficaria para sempre no registro e todo *Desfazer* terminaria em "incompleto", sem o usuário ter como sair disso. O que foi feito e o que estava sendo feito quando o processo morreu continuam no registro.
+6. O caminho feliz tem teste: `atender(...)` recebe o executor como parâmetro, e os testes de `linux/crates/dp-priv/src/main.rs` rodam instalar, remover, desfazer e as recusas com um executor falso. O `cargo test` do CI roda esses testes.
+
+**O que a correção não muda:** o CI continua sem executar o `pkexec`. A janela chamando o helper com a senha de verdade é a validação em uso do mantenedor — até esta data, não registrada.
 
 **Como reproduzir** — **[conferido]**, sem root e sem tocar no sistema (usa `apt-get`, `fwupdmgr` e `fstrim` falsos):
 
@@ -57,7 +68,10 @@ sudo apt remove  <pacote>
 bash linux/ferramentas/reproducao_dp_priv.sh     # cada passo diz o que era esperado
 ```
 
-Na 0.2.1 o passo 1 mostra `apt-get instalar -y -- mangohud` (em vez de `install`), o passo 2 chama `instalar` de novo e mantém o registro, o passo 3 repete o plano, e no passo 6 `firmware` e `trim` rodam sem registro. Quando o defeito estiver corrigido, a saída passa a bater com o "esperado" de cada passo — o script serve de conferência.
+Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acrescenta o `-s`; nada é instalado ou removido e não precisa de root): no 5, um pacote que não existe; no 6, o primeiro pacote instalado na máquina cuja remoção simulada o apt aceita. O passo 10 compara o resultado de todos os passos com o esperado e faz o script sair com código 1 se algo divergir.
+
+- Na 0.2.1, o passo 1 mostra `apt-get instalar -y -- mangohud` (em vez de `install`), o passo 2 chama `instalar` de novo e mantém o registro, o passo 3 repete o plano, e nos passos de registro impossível `firmware` e `trim` rodam mesmo assim.
+- Na 0.2.2, a saída bate com o "esperado" de cada passo **[conferido em 10/12/2026, Ubuntu 24.04.5]**: `install` no passo 1, `remove` e registro `[]` no passo 2, `nada para desfazer` no passo 3, registro vazio depois da ação que o apt recusou (passo 5), data legível e registro zerado no passo 6, nenhuma chamada feita quando não há registro (passos 7 e 8), e `CONFERÊNCIA OK` com os 16 itens no passo 10.
 
 ## Linux: "o app pode aplicar por você" (swappiness) — não existe essa ação
 
@@ -109,9 +123,9 @@ Na 0.2.1 o passo 1 mostra `apt-get instalar -y -- mangohud` (em vez de `install`
 
 ## Linux: onde está o .deb
 
-- Na release da versão: <https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.1> (`driverprecision_0.2.1-1_amd64.deb` e `SHA256SUMS.txt`). Instale com `sudo apt install ./driverprecision_0.2.1-1_amd64.deb`.
+- Na release da versão: <https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.2> (`driverprecision_0.2.2-1_amd64.deb` e `SHA256SUMS.txt`). Instale com `sudo apt install ./driverprecision_0.2.2-1_amd64.deb`.
 - A versão Linux tem release **própria** (`linux-vX.Y.Z`), separada da do Windows (`vX.Y.Z`). O badge de versão do README aponta para a release "Latest" do repositório, que muda conforme a última publicada.
-- **Texto das releases desatualizado [conferido]:** as notas de `linux-v0.2.0` e `linux-v0.2.1` ainda dizem "prévia … Saúde do PC, somente leitura", e o título de `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)". O texto fica fixo no passo "Notas da versão" de `.github/workflows/release-linux.yml`; o título, no passo "Publicar release". As notas da `v1.6.1` apontam para a `linux-v0.2.0`. **[não corrigido]** — corrigir o workflow antes da próxima release Linux e editar os textos das releases existentes na página do GitHub.
+- **Texto das releases Linux:** as notas de `linux-v0.2.0` e `linux-v0.2.1` ainda dizem "prévia … Saúde do PC, somente leitura", e o título de `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)". **[conferido — texto das releases]** Da `linux-v0.2.2` em diante o texto do workflow está corrigido: o título é "DriverPrecision para Linux X.Y.Z", o texto-modelo descreve as quatro páginas e a senha, e a seção "O que mudou nesta versão" é tirada do `CHANGELOG.md` — as linhas marcadas com `(vX.Y.Z)` —, então não fica presa a uma fase. Se a versão não tiver linha marcada, as notas dizem isso. **[conferido no workflow; a `linux-v0.2.2` é a primeira a sair com esse texto]** **[não corrigido]:** os textos das releases `linux-v0.2.0` e `linux-v0.2.1` já publicadas, e as notas da `v1.6.1` apontarem para a `linux-v0.2.0` — editar uma release já publicada é decisão do mantenedor.
 
 ## Release não sai: o portão negou
 

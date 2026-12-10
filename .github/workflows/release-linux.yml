@@ -101,10 +101,22 @@ jobs:
         if: steps.v.outputs.publicar == 'sim'
         run: |
           versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          # As mudanças desta versão vêm do CHANGELOG: as linhas marcadas com "(vX.Y.Z)" dela.
+          # Se uma versão não tiver linha marcada, as notas dizem isso em vez de inventar conteúdo.
+          mudancas=$(grep -F -- "(v$versao)" ../CHANGELOG.md)
+          if [ -z "$mudancas" ]; then
+            mudancas="- Sem entradas no CHANGELOG para a versão $versao."
+          fi
           cat > notas.md <<NOTAS
-          ## DriverPrecision para Linux — prévia $versao
+          ## DriverPrecision para Linux — versão $versao
 
-          Reescrita em Rust com a mesma identidade visual do app do Windows. Fase atual: **Saúde do PC, somente leitura** — nada aqui pede senha ou altera o sistema.
+          Reescrita em Rust com a mesma identidade visual do app do Windows, com as quatro páginas: **Saúde do PC, Drivers e firmware, Jogos e Otimização**.
+
+          A verificação é livre. O que altera o sistema — instalar um componente, atualizar o firmware — pede a sua senha e fica registrado, para o botão **Desfazer** reverter.
+
+          ### O que mudou nesta versão
+
+          $mudancas
 
           ### Instalação (Ubuntu 24.04 ou derivado)
 
@@ -118,7 +130,7 @@ jobs:
 
           kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, firmware (LVFS), driver proprietário recomendado, componentes de jogos (Vulkan, GameMode, MangoHud, GameScope, Wine, Steam) e cache de pacotes.
 
-          > Compilado por este workflow, só depois de o CI "Rust (Linux)" passar neste mesmo commit.
+          > Compilado por este workflow, só depois de o portão confirmar o CI "Rust (Linux)" aprovado neste commit ou num ancestral.
           NOTAS
 
       - name: Publicar release
@@ -128,5 +140,5 @@ jobs:
         run: |
           tag="${{ steps.v.outputs.tag }}"
           gh release create "$tag" target/debian/driverprecision_*_amd64.deb target/debian/SHA256SUMS.txt \
-            --target "${{ github.sha }}" --title "DriverPrecision $tag (Linux)" \
+            --target "${{ github.sha }}" --title "DriverPrecision para Linux $versao" \
             --notes-file notas.md

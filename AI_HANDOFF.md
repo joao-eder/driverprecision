@@ -42,11 +42,11 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 | | Versão publicada | Situação |
 |---|---|---|
 | **Windows** (Python/Tkinter) | **v1.6.1** — release de 08/12/2026 (`DriverPrecision.exe`, `.zip` do código-fonte, `SHA256SUMS.txt`) | **Completa e em produção.** Correções de segurança e integridade da auditoria. Continua recebendo correções até o port para Rust. |
-| **Linux** (Rust/egui) | **linux-v0.2.1** — release de 08/12/2026 (`driverprecision_0.2.1-1_amd64.deb`) | As quatro páginas estão implementadas e a leitura funciona. **As ações que precisam de senha têm defeitos conhecidos e não corrigidos** (item 8). Ainda não foi validada em uso pelo mantenedor. |
+| **Linux** (Rust/egui) | **linux-v0.2.2** — release de 10/12/2026 (`driverprecision_0.2.2-1_amd64.deb`) | As quatro páginas estão implementadas e a leitura funciona. O defeito que impedia **Instalar** e **Desfazer** foi corrigido na 0.2.2 e é coberto por testes com executor falso, mas **nenhuma ação com senha já foi executada de verdade**: falta a validação em uso pelo mantenedor. |
 | **Windows em Rust** | — | Não começou. É a próxima fase, depois da validação do Linux. |
 | **macOS** | — | Não começou. |
 
-Última verificação executada **[conferido, 10/12/2026, Ubuntu 24.04.5]**: 129 testes do Python passaram; 40 testes do Rust passaram; `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela do Linux compilou e abriu. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
+Última verificação executada **[conferido, 10/12/2026, Ubuntu 24.04.5]**: 129 testes do Python passaram; 49 testes do Rust passaram (40 antes da correção do helper, 12 deles novos no `dp-priv`); `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela do Linux compilou e abriu. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
 
 ## 4. História (o essencial)
 
@@ -54,7 +54,8 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 2. **03/12/2026 — tentativa Linux em Python/Tkinter** (branch `linux`), depois abandonada.
 3. **07/12/2026 — o projeto chega a esta máquina.** O mantenedor pede uma auditoria completa (estática, testes, segurança, build). Decisões tomadas nesse dia: **Rust puro** (egui, não Tauri) para a nova versão; **Linux primeiro**; corrigir o Python do Windows antes. Resultado: **v1.6.1** (PR #1) — backup transacional, uma operação por vez, nenhum comando por shell, rede mais restrita, CI de qualidade e release com portão.
 4. **08/12/2026 — Linux em Rust.** PR #2 (Saúde somente leitura), #5 (`.deb` e release Linux), #6 (as quatro páginas + ações privilegiadas via `pkexec`), #8 (menu clicável → v0.2.1), #7 (o `.deb` deixa de ficar escondido como prévia), #3/#9/#10/#11 (correções nos portões de release), #4 (limpeza de artefatos de build).
-5. **10/12/2026 — backup completo, auditoria e documentação** (estes documentos). A auditoria achou defeitos no helper privilegiado do Linux (item 8), **ainda não corrigidos**.
+5. **10/12/2026 — backup completo, auditoria e documentação** (estes documentos). A auditoria achou defeitos no helper privilegiado do Linux.
+6. **10/12/2026 — correção do helper privilegiado e linux-v0.2.2** (PR #14): verbos do `apt-get`, desfazer, registro antes de executar em todas as ações e data legível; caminho feliz testado com executor falso; texto de notas e título das releases Linux corrigido no workflow.
 
 O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
 
@@ -99,11 +100,11 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 **Concluído e publicado**
 
 - Windows v1.6.1: drivers por peça com sete fontes, jogos, 30 ajustes de Otimização + 30 de Escritório com desfazer transacional, Saúde com reparos, interface própria, linha de comando, `.exe` publicado com CI + teste em Windows real. **[relatado — CHANGELOG]**
-- Linux v0.2.1: as quatro páginas lendo a máquina real; interface igual à do Windows; linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio. **[conferido — código, testes e empacotamento]**
+- Linux v0.2.2: as quatro páginas lendo a máquina real; interface igual à do Windows; linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio; helper privilegiado com registro para desfazer, testado com executor falso. **[conferido — código, testes e empacotamento; não validado em uso com senha]**
 
 **Incompleto (Linux)**
 
-- **Botões *Instalar* e *Desfazer* não funcionam na v0.2.1** — ver abaixo. É a pendência mais importante.
+- **Botões *Instalar* e *Desfazer* não foram validados com a senha de verdade** — o defeito da v0.2.1 foi corrigido na 0.2.2, mas ninguém ainda clicou e viu instalar. É a pendência mais importante.
 - *Otimização* só **mede** (tempo de boot, programas da sessão, perfil de energia, swappiness, cache do usuário); não aplica nada.
 - *Saúde* não tem a área de "Reparos" que existe no Windows.
 - SMART só detecta se o `smartctl` existe; não lê os dados do disco.
@@ -113,16 +114,18 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 
 **Incompleto (geral):** Windows em Rust (não começado); macOS (não começado).
 
-**Problema conhecido principal — helper privilegiado do Linux [conferido por reprodução em 10/12/2026, não corrigido]:** `driverprecision-priv` manda para o `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusa; o *Desfazer* inverte a direção duas vezes (repetiria a instalação em vez de remover); o registro não é zerado após desfazer; e `firmware`/`trim` executam mesmo quando não conseguem registrar. O CI não pega porque não executa o `pkexec`. Sintoma, causa, reprodução e correção recomendada em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
+**Problema conhecido principal — helper privilegiado do Linux [conferido por reprodução em 10/12/2026; corrigido na v0.2.2, falta validar em uso]:** na v0.2.1, `driverprecision-priv` mandava para o `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusa; o *Desfazer* invertia a direção duas vezes; o registro não era zerado após desfazer; e `firmware`/`trim` executavam mesmo quando não conseguiam registrar. O CI não pegava porque não executa o `pkexec`. Na 0.2.2: o helper chama `install`/`remove`; o *Desfazer* reverte uma única vez e tira do registro o que desfez (a etapa que falha fica para a próxima tentativa); **sem registro, nenhuma ação executa**; ação que o próprio programa recusou sai do registro (não há o que desfazer); o registro traz data e hora legíveis. Como o CI continua sem `pkexec`, o caminho feliz é testado com um executor falso passado por parâmetro (13 testes em `linux/crates/dp-priv/src/main.rs`, que o `cargo test` do CI roda). Sintoma, causa, reprodução e correção em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
 
-**Outros problemas conhecidos** (texto de release desatualizado, `.desktop` dizendo "somente leitura", `main` sem proteção, documentação que ficou para trás) estão listados em [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos).
+**Regra que valeu aprender aqui:** código que só roda com privilégio precisa ter a parte que decide *separada* da parte que executa, para ser testada sem privilégio. Se for acrescentar ação ao helper, faça ela passar por `atender(...)` e pelo `Executor`, e escreva o teste com o executor falso antes.
+
+**Outros problemas conhecidos** (texto antigo das releases `linux-v0.2.0` e `linux-v0.2.1` já publicadas, `.desktop` da 0.2.1 dizendo "somente leitura", `main` sem proteção) estão listados em [PROJECT_STATUS.md](PROJECT_STATUS.md#problemas-conhecidos).
 
 ## 9. Próximas etapas (na ordem combinada com o mantenedor)
 
-1. **Corrigir o helper privilegiado do Linux** (verbos do apt, desfazer, registro, falha de registro) **com teste que execute o caminho feliz**, e publicar a `linux-v0.2.2`. Antes dela, atualizar o texto de notas/título em `release-linux.yml`.
-2. **Validar o Linux em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer*.
+1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), com o texto de notas e título em `release-linux.yml`.
+2. **Validar o Linux 0.2.2 em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer*. **Etapa atual.**
 3. **Fechar o que falta no Linux** (a decidir a ordem com o mantenedor): Otimização que aplica, Reparos da Saúde, SMART real, limpeza.
-4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform` — `tests/test_integridade.py` é a especificação.
+4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform` — `tests/test_integridade.py` é a especificação. O mantenedor pediu para **esperar o comando dele** antes de começar.
 5. macOS.
 
 A lista viva de tarefas está em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).
@@ -141,7 +144,7 @@ python -m unittest discover -s tests -v        # roda no Windows e no Linux (129
 
 ```
 cd linux
-cargo test                                     # 40 testes, sem precisar de display nem root
+cargo test                                     # 49 testes, sem precisar de display nem root
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 cargo run --                                   # abre a janela
 cargo run -- saude | drivers | jogos | otimiza [--json]
@@ -149,7 +152,7 @@ cargo build --release --no-default-features -p driverprecision   # só a linha d
 ./pacote.sh                                    # monta o .deb (precisa de cargo build --release)
 ```
 
-Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/driverprecision/releases/latest) ou [Linux](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.1)) e confira o `SHA256SUMS.txt`.
+Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/driverprecision/releases/latest) ou [Linux](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.2)) e confira o `SHA256SUMS.txt`.
 
 ## 11. Arquivos importantes
 
@@ -161,7 +164,7 @@ Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/dr
 | `tests/integracao_windows.py` | Integração em Windows real (roda no Actions). |
 | `linux/crates/dp-core`, `dp-platform` | Regras puras e leitura do sistema atrás da trait `Fonte`. |
 | `linux/crates/driverprecision/src/gui.rs` | A janela do Linux (1.055 linhas). Paleta igual à do Windows. |
-| `linux/crates/dp-priv/src/main.rs` | O binário privilegiado. **Aqui está o problema conhecido do item 8.** |
+| `linux/crates/dp-priv/src/main.rs` | O binário privilegiado. Roda como root: ação nova entra na lista fechada de `atender`, com teste usando o executor falso. |
 | `linux/pacote.sh`, `linux/pacote/` | Empacotamento do `.deb`, `.desktop` e política do polkit. |
 | `.github/workflows/*.yml` | CI, integração e releases. Os portões já deram muito problema: leia [TROUBLESHOOTING.md](TROUBLESHOOTING.md#release-não-sai-o-portão-negou) antes de mexer. |
 | [README.md](README.md), [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md), [linux/README.md](linux/README.md) | Documentação do usuário e do desenvolvedor. |
@@ -176,7 +179,7 @@ Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/dr
 4. **Pull request** seguindo `.github/pull_request_template.md` (*O que muda* / *Como testei*). Atualize o `CHANGELOG.md` em `[Não lançado]`. Diga o que **não** foi testado.
 5. **CI verde, então merge:** `gh pr merge <número> --merge`. Não faça squash nem rebase. O mantenedor acompanha o CI por conta própria — não gaste esforço consultando o status em loop; use uma única espera (`gh pr checks <número> --watch`) e siga trabalhando.
 6. **Versão nova do Windows:** suba `VERSION` em `driverprecision.py`, crie a seção `## [X.Y.Z] - data` no `CHANGELOG.md` (as notas da release saem dali) e faça o merge. O workflow publica sozinho depois do CI e da Integração, se a release ainda não existir.
-7. **Versão nova do Linux:** suba `version` em `linux/Cargo.toml`, atualize o `CHANGELOG.md`, faça o merge, espere o "Rust (Linux)" ficar verde e dispare `gh workflow run release-linux.yml` (ou envie a tag `linux-vX.Y.Z`).
+7. **Versão nova do Linux:** suba `version` em `linux/Cargo.toml`, marque no `CHANGELOG.md` as linhas da versão com `(vX.Y.Z)` — é daí que a seção "O que mudou nesta versão" das notas da release sai —, faça o merge, espere o "Rust (Linux)" ficar verde e dispare `gh workflow run release-linux.yml` (ou envie a tag `linux-vX.Y.Z`).
 8. **Documente o que mudou.** Se a mudança altera comportamento, ajuste também `docs/COMO-FUNCIONA.md`, `linux/README.md` e `PROJECT_STATUS.md`. Documentação que contradiz o código é tratada como defeito.
 
 Dúvida que só o mantenedor resolve (escopo, visual, prioridade, qualquer operação destrutiva): **pergunte antes**, e nunca "resolva" apagando ou reescrevendo.

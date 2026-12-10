@@ -4,9 +4,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
-> **Nota (10/12/2026):** as entradas de **Linux** desta seção já foram publicadas — a `linux-v0.2.0` e a `linux-v0.2.1`, ambas em 08/12/2026. A numeração do Linux (`0.2.x`) é independente da do Windows, e por isso as entradas continuam aqui. A menção a "(prévia)" deixou de valer: a release Linux não é mais criada como prévia.
+> **Nota (10/12/2026):** as entradas de **Linux** desta seção já foram publicadas — a `linux-v0.2.0` e a `linux-v0.2.1` em 08/12/2026 e a `linux-v0.2.2` em 10/12/2026. A numeração do Linux (`0.2.x`) é independente da do Windows, e por isso as entradas continuam aqui. A menção a "(prévia)" deixou de valer: a release Linux não é mais criada como prévia.
 
 ### Corrigido
+- **Linux**: os botões **Instalar** e **Desfazer** da janela não funcionavam. O helper privilegiado (`driverprecision-priv`) mandava ao `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusa; o *Desfazer* invertia a direção duas vezes — repetiria a instalação em vez de remover — e não zerava o registro, então um segundo *Desfazer* repetia o plano; e `firmware`/`trim` executavam mesmo sem conseguir registrar a ação. Agora o helper chama `install`/`remove`; o *Desfazer* reverte uma única vez, tira do registro o que desfez e deixa nele só a etapa que falhou (a próxima tentativa repete só ela); **sem registro, nenhuma ação é executada**, inclusive firmware e TRIM; a ação que o programa recusou (pacote inexistente, sem rede…) sai do registro, para o *Desfazer* não ficar tentando reverter o que nunca foi feito; e o campo `quando` do registro saiu de `epoca:<segundos>` para data e hora locais (ISO 8601). O caminho feliz do helper passou a ter testes de unidade com um executor falso (13 no crate, 49 no workspace), que rodam no CI; a reprodução com ferramentas falsas e com o `apt-get` real em simulação passou a bater com o esperado, e o script de reprodução passou a conferir os resultados sozinho, saindo com erro se algum passo divergir (v0.2.2).
 - **Linux**: itens do menu lateral (Drivers e firmware, Jogos, Otimização) não eram clicáveis — o widget foi criado com `Sense::hover()` da época em que eram itens decorativos ("Em breve"), e widget sem `Sense::click()` nunca recebe clique. Corrigido para `Sense::click()` (v0.2.1).
 
 ### Adicionado
@@ -22,7 +23,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ### Documentação
 - Documentos de continuidade na raiz do repositório, para quem assumir o projeto (pessoa ou IA): [PROJECT_STATUS.md](PROJECT_STATUS.md) (estado, testes executados, problemas conhecidos, próximos objetivos), [AI_HANDOFF.md](AI_HANDOFF.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) e [CONTRIBUTING_AI.md](CONTRIBUTING_AI.md).
-- **Problema conhecido registrado, ainda não corrigido (Linux 0.2.1):** na janela, os botões **Instalar** e **Desfazer** não funcionam, e `firmware`/`trim` executam mesmo sem conseguir registrar a ação. Causa, reprodução e contorno em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam); `README.md` e `linux/README.md` passam a avisar.
+- **Problema conhecido registrado (Linux 0.2.1; corrigido na 0.2.2 — ver *Corrigido*):** na janela, os botões **Instalar** e **Desfazer** não funcionam, e `firmware`/`trim` executam mesmo sem conseguir registrar a ação. Causa, reprodução e contorno em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam); `README.md` e `linux/README.md` passam a avisar (na 0.2.2 os avisos foram retirados).
 - `README.md`: o Download do Linux aponta para a `linux-v0.2.1`; o Roadmap e o de `docs/COMO-FUNCIONA.md` descrevem o estado real. `linux/README.md` não diz mais que a versão é "somente leitura". Nenhum código foi alterado.
 
 ## [1.6.1] - 2026-12-07

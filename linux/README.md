@@ -5,10 +5,11 @@ mesma identidade visual do app do Windows: tema escuro, menu lateral com a logo,
 cabeçalho e categorias expansíveis, msg colorida no topo e os botões na base — sem a área de
 "Reparos", que no Linux entra depois, com o binário privilegiado (`pkexec`).
 
-**Versão atual: 0.2.1** (release `linux-v0.2.1`), com as quatro páginas: Saúde do PC, Drivers e
+**Versão atual: 0.2.2** (release `linux-v0.2.2`), com as quatro páginas: Saúde do PC, Drivers e
 firmware, Jogos e Otimização. A **leitura é sempre livre**; o que muda o sistema (instalar pacote,
-atualizar firmware, desfazer) pede a senha via `pkexec`. Há um [problema conhecido na
-0.2.1](#problema-conhecido-na-021) nos botões *Instalar* e *Desfazer*.
+atualizar firmware, desfazer) pede a senha via `pkexec`. Os botões *Instalar* e *Desfazer*, que não
+funcionavam na 0.2.1, foram [corrigidos nesta versão](#o-defeito-da-021-nos-botões-instalar-e-desfazer-corrigido-na-022)
+— mas **ainda não foram validados em uso** (com a senha de verdade).
 
 ```
 cargo run --                             # abre a janela
@@ -16,7 +17,7 @@ cargo run -- saude [--json]              # as 15 verificações de Saúde
 cargo run -- drivers [--json]            # firmware (LVFS) e drivers proprietários
 cargo run -- jogos [--json]              # Vulkan, GameMode, MangoHud, GameScope, Wine, Steam
 cargo run -- otimiza [--json]            # boot, energia, inicialização e limpeza
-cargo test                               # 40 testes: regras, parsers e cada verificação com uma fonte falsa
+cargo test                               # 49 testes: regras, parsers, cada verificação com fonte falsa e o helper
 ```
 
 ### Páginas e ações (modelo de privilégio)
@@ -26,12 +27,15 @@ A **leitura é sempre livre**. O que muda o sistema vai pelo binário privilegia
 do usuário (política `pacote/com.driverprecision.policy`). O helper aceita uma lista fechada de
 ações (`instalar`, `remover`, `firmware`, `trim`, `desfazer`), valida os nomes de pacote (sem
 shell, sem opções), e **registra toda ação em `/var/lib/driverprecision/acoes.json` antes de
-executar**: se não conseguiu registrar, não executa. O botão **Desfazer** reverte na ordem inversa
-(instalar vira remover, e vice-versa).
+executar**: se não conseguiu registrar, não executa — vale para as cinco ações. Se o programa chamado
+devolver erro (pacote inexistente, sem rede…), a entrada é tirada do registro: nada foi feito, não há
+o que desfazer. O botão **Desfazer** reverte na ordem inversa (instalar vira remover, e vice-versa),
+uma única vez; o que foi desfeito sai do registro e a etapa que falha fica nele, para a próxima
+tentativa repetir só ela.
 
-### Problema conhecido na 0.2.1
+### O defeito da 0.2.1 nos botões *Instalar* e *Desfazer* (corrigido na 0.2.2)
 
-Encontrado em auditoria (10/12/2026) e reproduzido com `apt-get` falso, **ainda não corrigido**:
+Encontrado em auditoria (10/12/2026) e reproduzido com `apt-get` falso. Na 0.2.1:
 
 - `instalar`/`remover` repassam ao `apt-get` o verbo em português (`apt-get instalar …`); o apt só
   aceita `install`/`remove`, e recusa com código 100 — o botão **Instalar** não instala nada.
@@ -39,8 +43,22 @@ Encontrado em auditoria (10/12/2026) e reproduzido com `apt-get` falso, **ainda 
   registro, então um segundo *Desfazer* repete o mesmo plano.
 - `firmware` e `trim` executam mesmo quando o registro falha.
 
-O CI não pega esses casos porque não executa o `pkexec` (só testa a recusa de injeção). Detalhe,
-reprodução e correção recomendada em [TROUBLESHOOTING.md](../TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
+**Corrigido na 0.2.2.** O helper chama `install`/`remove`; o *Desfazer* reverte uma única vez e tira
+do registro o que desfez; `firmware` e `trim` também recusam sem registro; e o campo `quando` do
+registro passou a trazer data e hora locais. O CI não executa o `pkexec`, então o caminho feliz do
+helper é testado de outra forma: a função que atende recebe o executor como parâmetro, e 13 testes de
+unidade (em `src/main.rs`) rodam tudo com um executor falso que só anota as chamadas — instalar e
+remover chegando ao apt com os verbos do apt, desfazer na ordem inversa, etapa que falha continuando
+no registro, e recusa quando não há registro — ou ação recusada pelo programa saindo do registro.
+`cargo test` roda esses testes no CI.
+
+Para conferir sem root e sem tocar no sistema (ferramentas falsas e, nos passos 5 e 6, o `apt-get`
+real em modo simulação): `bash ferramentas/reproducao_dp_priv.sh`. No fim o script compara tudo com o
+esperado e sai com código 1 se algum passo divergir. Detalhe em
+[TROUBLESHOOTING.md](../TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
+
+**Ainda não validado:** nenhuma ação com a senha de verdade foi executada — instalar, *Atualizar
+firmware* e *Desfazer* precisam do teste em uso pelo mantenedor.
 
 ### Pacote `.deb`
 
@@ -84,7 +102,7 @@ Para compilar a janela **sem instalar nada no sistema** (por exemplo numa máqui
 `bash ferramentas/sysroot_gui_linux.sh` baixa os `.deb` e extrai as bibliotecas numa pasta
 temporária, e gera um `env.sh` a ser carregado antes do `cargo build`.
 
-## Verificações (v0.2.1)
+## Verificações (v0.2.2)
 
 | Categoria | Verificações |
 |---|---|
@@ -100,14 +118,12 @@ está tudo bem sem ter olhado.
 
 ## Próximos passos
 
-1. Corrigir o helper privilegiado ([problema conhecido](#problema-conhecido-na-021)) com um teste
-   que exercite o caminho feliz, e publicar a 0.2.2.
-2. Validação em uso pelo mantenedor: menu lateral clicável, instalar com a senha, atualizar
-   firmware, desfazer.
-3. Otimização que aplica (hoje só mede): TRIM, limpeza de pacotes, SMART e relógio (NTP), com
-   registro e desfazer.
-4. SMART real (via `smartctl -j`, no binário privilegiado) e a área de Reparos da Saúde.
-5. Windows e macOS em Rust, reaproveitando `dp-core` e trocando só `dp-platform` — o Windows depois
-   da validação do Linux.
+1. Validação em uso pelo mantenedor, na 0.2.2: menu lateral clicável, instalar com a senha,
+   atualizar firmware, desfazer.
+2. Fechar o que falta no Linux — a ordem é a decidir com o mantenedor: Otimização que aplica (TRIM,
+   limpeza de pacotes, SMART e relógio/NTP), com registro e desfazer; SMART real (via `smartctl -j`,
+   no binário privilegiado); a área de Reparos da Saúde.
+3. Port do Windows para Rust, reaproveitando `dp-core` e trocando só `dp-platform` — depois da
+   validação do Linux, quando o mantenedor mandar começar. Depois, macOS.
 
 O estado do projeto inteiro está em [PROJECT_STATUS.md](../PROJECT_STATUS.md).
