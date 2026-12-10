@@ -37,8 +37,8 @@ Em uma frase: o Windows está pronto e publicado; o Linux está publicado com o 
 **Infraestrutura** **[conferido — workflows e execuções]**
 
 - Cinco workflows: CI (qualidade + testes), Integração em Windows real, Rust (Linux), Release e Release (Linux).
-- 14 pull requests, todos mergeados por merge commit (o #14 é a correção do helper).
-- CI, Integração e Release com sucesso no commit publicado de cada plataforma (`47817a5` para a v1.6.1; `aecee81` para a linux-v0.2.1). Para a linux-v0.2.2, o portão do workflow de release exige o "Rust (Linux)" verde no commit publicado.
+- 15 pull requests, todos mergeados por merge commit (o #14 é a correção do helper; o #15, o título da release Linux).
+- CI, Integração e Release com sucesso no commit publicado de cada plataforma (`47817a5` para a v1.6.1; `aecee81` para a linux-v0.2.1; `450ee74` para a linux-v0.2.2 **[conferido — execução do workflow de release]**).
 
 ## O que está incompleto
 
@@ -64,7 +64,7 @@ Ordenados por gravidade. "Estado" diz se a correção já existe.
 | 1 | **Linux 0.2.1: botões Instalar e Desfazer não funcionavam.** Na 0.2.1, o `driverprecision-priv` mandava ao `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusava com código 100; o *Desfazer* invertia a direção duas vezes e não zerava o registro; `firmware` e `trim` executavam mesmo quando não conseguiam registrar. Reproduzido em 10/12/2026 com ferramentas falsas e com o `apt-get` real em modo simulação. **[conferido]** | **Bloqueante** na 0.2.1 para a ação com senha | **Corrigido na 0.2.2.** Verificada por 13 testes de unidade com executor falso e pela reprodução com ferramentas falsas e com o `apt-get` real em simulação **[conferido]**; falta a validação em uso (problema 9). Detalhe: [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). |
 | 2 | A dica de swappiness diz que "o app pode aplicar por você, pedindo a senha"; não existe essa ação. **[conferido — saída de `otimiza` e lista do helper]** | Média (promessa falsa) | Não corrigido. |
 | 3 | O CI do Linux **não cobria o caminho feliz** do helper privilegiado: testava só a recusa de injeção. É por isso que o problema 1 passou. **[conferido — `rust.yml`]** | Média (causa do nº 1) | **Corrigido na 0.2.2.** O `cargo test` do CI roda os 13 testes de unidade do helper, que executam o caminho feliz com um executor falso. O CI continua sem executar o `pkexec`. |
-| 4 | Texto das releases Linux desatualizado: as notas de `linux-v0.2.0` e `linux-v0.2.1` dizem "prévia … somente leitura"; o título da `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)"; as notas da v1.6.1 apontam para a `linux-v0.2.0`. **[conferido — texto das releases e do workflow]** | Baixa | **Corrigido no workflow da 0.2.2 em diante**: título e texto-modelo novos, e a seção "O que mudou nesta versão" sai das linhas `(vX.Y.Z)` do `CHANGELOG.md`. As releases já publicadas continuam com o texto antigo; editá-las é decisão do mantenedor. O `README.md` aponta para a 0.2.2. |
+| 4 | Texto das releases Linux desatualizado: as notas de `linux-v0.2.0` e `linux-v0.2.1` dizem "prévia … somente leitura"; o título da `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)"; as notas da v1.6.1 apontam para a `linux-v0.2.0`. **[conferido — texto das releases e do workflow]** | Baixa | **Corrigido no workflow da 0.2.2 em diante**: título e texto-modelo novos, e a seção "O que mudou nesta versão" sai das linhas `(vX.Y.Z)` do `CHANGELOG.md`. Na `linux-v0.2.2` as notas saíram certas, mas o título saiu sem o número; foi corrigido à mão e o workflow no PR #15. As releases 0.2.0 e 0.2.1 continuam com o texto antigo; editá-las é decisão do mantenedor. O `README.md` aponta para a 0.2.2. |
 | 5 | `linux/pacote/driverprecision.desktop` se descrevia como "somente leitura". **[conferido]** | Baixa | **Corrigido na 0.2.2**; a descrição nova está no `.deb` **[conferido]**. |
 | 6 | O badge de versão do `README` mostra a release mais recente do repositório, que hoje é a do Linux (`linux-v0.2.2`), numa página que fala principalmente do Windows. **[conferido — a última publicada até esta data foi a `linux-v0.2.1`; a 0.2.2 passa a ser]** | Baixa | Aceito por enquanto (decisão de releases Linux separadas: [D-15](DECISIONS.md#d-15)). |
 | 7 | O `main` **não tem proteção de branch nem ruleset**: o fluxo "PR + CI verde" depende de disciplina, não é imposto pelo GitHub. **[conferido — configuração do repositório]** | Baixa | Recomendação: ativar proteção exigindo o CI. Decisão do mantenedor. |
@@ -94,7 +94,7 @@ Tudo abaixo foi **executado em 10/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 | Conteúdo do `.deb` 0.2.1 da release | dois binários, `.desktop`, ícones, política do polkit, dependências declaradas |
 | `linux/pacote.sh` com a 0.2.2 (montagem local, sem instalar) | `driverprecision_0.2.2-1_amd64.deb`, `Version: 0.2.2-1`; mesmos arquivos e dependências declaradas; o `.desktop` dentro do pacote tem a descrição nova |
 | Helper `dp-priv` 0.2.1 com ferramentas falsas | **defeitos do problema 1 reproduzidos** na auditoria (ver [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam)); ausentes na 0.2.2 |
-| CI / Integração / Release no commit publicado | sucesso registrado para `47817a5` (v1.6.1) e `aecee81` (linux-v0.2.1) |
+| CI / Integração / Release no commit publicado | sucesso registrado para `47817a5` (v1.6.1), `aecee81` (linux-v0.2.1) e `450ee74` (linux-v0.2.2); o `.deb` publicado foi baixado, o `SHA256SUMS.txt` confere, e os binários extraídos dele respondem `DriverPrecision 0.2.2`, recusam `instalar 'pkg;rm'` e devolvem os 15 resultados de `saude --json` |
 
 **Não executado em 10/12/2026** (não contar como validado):
 
@@ -105,7 +105,7 @@ Tudo abaixo foi **executado em 10/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 
 ## Repositório
 
-- `main` em `2572c3ce6231` logo antes da correção do helper (PR #14); 18 tags (`v1.0.0`…`v1.6.1`, `linux-v0.2.0`, `linux-v0.2.1`) e a `linux-v0.2.2` criada pela publicação da 0.2.2; 14 pull requests, todos mergeados. **[conferido, exceto o estado final do `main` e da tag, que esta linha não pode conhecer antes do merge]**
+- A correção do helper entrou no `main` em `450ee74` (PR #14); é esse commit que a tag `linux-v0.2.2` aponta **[conferido]**. 19 tags (`v1.0.0`…`v1.6.1`, `linux-v0.2.0`, `linux-v0.2.1`, `linux-v0.2.2`); 15 pull requests, todos mergeados. **[conferido]**
 - Branches remotas: 14, entre elas a `linux` (versão antiga em Python/Tkinter, não mesclada — [D-09](DECISIONS.md#d-09)). **[conferido]**
 - Sem stash, submódulo ou worktree em uso. **[conferido]**
 
