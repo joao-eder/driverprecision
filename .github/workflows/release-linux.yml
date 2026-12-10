@@ -139,6 +139,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ steps.v.outputs.tag }}"
+          # $versao só existe no passo "Notas da versão": aqui o número sai da própria tag
+          # (na linux-v0.2.2 o título saiu sem o número por falta desta linha).
+          versao="${tag#linux-v}"
+          echo "título: DriverPrecision para Linux $versao"
           gh release create "$tag" target/debian/driverprecision_*_amd64.deb target/debian/SHA256SUMS.txt \
             --target "${{ github.sha }}" --title "DriverPrecision para Linux $versao" \
             --notes-file notas.md

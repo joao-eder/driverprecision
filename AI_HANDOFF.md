@@ -55,7 +55,7 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 3. **07/12/2026 — o projeto chega a esta máquina.** O mantenedor pede uma auditoria completa (estática, testes, segurança, build). Decisões tomadas nesse dia: **Rust puro** (egui, não Tauri) para a nova versão; **Linux primeiro**; corrigir o Python do Windows antes. Resultado: **v1.6.1** (PR #1) — backup transacional, uma operação por vez, nenhum comando por shell, rede mais restrita, CI de qualidade e release com portão.
 4. **08/12/2026 — Linux em Rust.** PR #2 (Saúde somente leitura), #5 (`.deb` e release Linux), #6 (as quatro páginas + ações privilegiadas via `pkexec`), #8 (menu clicável → v0.2.1), #7 (o `.deb` deixa de ficar escondido como prévia), #3/#9/#10/#11 (correções nos portões de release), #4 (limpeza de artefatos de build).
 5. **10/12/2026 — backup completo, auditoria e documentação** (estes documentos). A auditoria achou defeitos no helper privilegiado do Linux.
-6. **10/12/2026 — correção do helper privilegiado e linux-v0.2.2** (PR #14): verbos do `apt-get`, desfazer, registro antes de executar em todas as ações e data legível; caminho feliz testado com executor falso; texto de notas e título das releases Linux corrigido no workflow.
+6. **10/12/2026 — correção do helper privilegiado e linux-v0.2.2** (PR #14): verbos do `apt-get`, desfazer, registro antes de executar em todas as ações e data legível; caminho feliz testado com executor falso; texto de notas e título das releases Linux corrigido no workflow (o título da própria `linux-v0.2.2` saiu sem o número e foi corrigido à mão; o workflow, no PR #15).
 
 O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
 
