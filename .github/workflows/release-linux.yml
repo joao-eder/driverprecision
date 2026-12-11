@@ -112,7 +112,7 @@ jobs:
 
           Reescrita em Rust com a mesma identidade visual do app do Windows, com as quatro páginas: **Saúde do PC, Drivers e firmware, Jogos e Otimização**.
 
-          A verificação é livre. O que altera o sistema — instalar um componente, atualizar o firmware — pede a sua senha e fica registrado, para o botão **Desfazer** reverter.
+          A verificação é livre. O que altera o sistema — instalar um componente, atualizar o firmware, um reparo da Saúde ou uma otimização — pede a sua senha e fica registrado; os reparos e as otimizações só rodam depois de você confirmar o que será feito.
 
           ### O que mudou nesta versão
 
@@ -126,9 +126,11 @@ jobs:
 
           O app entra no menu como **DriverPrecision** (ou rode \`driverprecision\`; \`driverprecision saude --json\` na linha de comando).
 
-          ### O que é verificado (15 itens)
+          ### O que é verificado (17 itens)
 
-          kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, SMART, memória e swap, bateria, firmware (LVFS), driver proprietário recomendado, componentes de jogos (Vulkan, GameMode, MangoHud, GameScope, Wine, Steam) e cache de pacotes.
+          kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, saúde do disco (SMART, pelo udisks2), memória e swap, bateria, impressão (filas paradas), firmware (LVFS), driver proprietário recomendado, componentes de jogos (Vulkan, GameMode, MangoHud, GameScope, Wine, Steam), arquivos temporários e cache de pacotes.
+
+          A página **Otimização** tem 7 itens (tempo até o desktop, programas da sessão, perfil de energia, swappiness, TRIM do SSD agora, cache de pacotes do apt e cache do usuário).
 
           > Compilado por este workflow, só depois de o portão confirmar o CI "Rust (Linux)" aprovado neste commit ou num ancestral.
           NOTAS

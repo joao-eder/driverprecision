@@ -5,11 +5,12 @@ mesma identidade visual do app do Windows: tema escuro, menu lateral com a logo,
 cabeçalho e categorias expansíveis, msg colorida no topo e os botões na base — sem a área de
 área de "Reparos": os reparos de Saúde e as otimizações ficam no botão do próprio item (desde a 0.3.0).
 
-**Última release: 0.2.2** (`linux-v0.2.2`). A **0.3.0 está pronta para publicar** e acrescenta, além do
-[SMART de verdade](#verificações-v030): reparos na **Saúde** (limpar cache DNS, destravar impressão,
-limpar temporários, limpar cache do apt), **Otimização que aplica** (swappiness 10, TRIM do SSD agora,
-limpar cache do apt) e a saúde real dos discos. A **leitura é sempre livre**; o que muda o sistema
-pede a senha via `pkexec`, e os reparos e otimizações só rodam depois de um diálogo de confirmação.
+**Versão atual: 0.3.0** (release `linux-v0.3.0`), com as quatro páginas: Saúde do PC, Drivers e
+firmware, Jogos e Otimização — e, desde esta versão, o [SMART de verdade](#verificações-v030), os
+reparos da **Saúde** (limpar cache DNS, destravar impressão, limpar temporários, limpar cache do apt)
+e a **Otimização que aplica** (swappiness 10, TRIM do SSD agora, limpar cache do apt). A **leitura é
+sempre livre**; o que muda o sistema pede a senha via `pkexec`, e os reparos e otimizações só rodam
+depois de um diálogo de confirmação.
 Os botões *Instalar* e *Desfazer*, que não funcionavam na 0.2.1, foram
 [corrigidos na 0.2.2](#o-defeito-da-021-nos-botões-instalar-e-desfazer-corrigido-na-022) — mas
 **nenhuma ação com senha foi validada em uso** (nem as da 0.2.2, nem as novas da 0.3.0).
@@ -153,12 +154,11 @@ está tudo bem sem ter olhado.
 
 ## Próximos passos
 
-1. Publicar a `linux-v0.3.0` (versão no `Cargo.toml`, notas da release).
-2. Validação em uso pelo mantenedor, na 0.3.0: menu lateral clicável, instalar com a senha,
+1. Validação em uso pelo mantenedor, na 0.3.0: menu lateral clicável, instalar com a senha,
    atualizar firmware, desfazer, e os seis reparos/otimizações com o diálogo de confirmação.
-3. Fora de escopo por enquanto (não marcados pelo mantenedor): sincronização do relógio, `autoremove`,
+2. Fora de escopo por enquanto (não marcados pelo mantenedor): sincronização do relógio, `autoremove`,
    pacotes quebrados, reiniciar a rede, verificação de disco, `~/.cache` e versões antigas do snap.
-4. Port do Windows para Rust, reaproveitando `dp-core` e trocando só `dp-platform` — depois da
+3. Port do Windows para Rust, reaproveitando `dp-core` e trocando só `dp-platform` — depois da
    validação do Linux, quando o mantenedor mandar começar. Depois, macOS.
 
 O estado do projeto inteiro está em [PROJECT_STATUS.md](../PROJECT_STATUS.md).
