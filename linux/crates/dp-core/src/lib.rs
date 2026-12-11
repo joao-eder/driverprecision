@@ -110,6 +110,10 @@ pub enum Acao {
     LimparTemporarios,
     /// Cancela os trabalhos presos e religa as impressoras paradas.
     DestravarImpressao,
+    /// Liga o TRIM semanal do sistema (`fstrim.timer`).
+    TrimSemanal,
+    /// Põe o perfil de energia em desempenho.
+    PerfilDesempenho,
 }
 
 impl Acao {
@@ -122,6 +126,8 @@ impl Acao {
             Acao::LimparDns => "Limpar cache DNS".to_string(),
             Acao::LimparTemporarios => "Limpar temporários".to_string(),
             Acao::DestravarImpressao => "Destravar impressão".to_string(),
+            Acao::TrimSemanal => "Ligar TRIM semanal".to_string(),
+            Acao::PerfilDesempenho => "Perfil de energia: desempenho".to_string(),
         }
     }
 
@@ -151,6 +157,14 @@ impl Acao {
             Acao::DestravarImpressao => "Vai cancelar os trabalhos presos nas impressoras paradas e \
                  liberar essas filas de novo. Impressoras que estão funcionando não são tocadas."
                 .to_string(),
+            Acao::TrimSemanal => "Vai ligar o agendamento do próprio sistema para o TRIM do SSD rodar \
+                 sozinho uma vez por semana. Nenhum arquivo é tocado agora, e dá para desfazer com o \
+                 botão Desfazer."
+                .to_string(),
+            Acao::PerfilDesempenho => "Vai trocar o plano de energia para desempenho. O PC fica mais \
+                 rápido e gasta um pouco mais de energia; em notebook, a bateria dura menos. O plano \
+                 que estava antes fica guardado, e dá para desfazer com o botão Desfazer."
+                .to_string(),
         }
     }
 
@@ -163,8 +177,263 @@ impl Acao {
             Acao::LimparDns => "cache DNS limpo".to_string(),
             Acao::LimparTemporarios => "limpeza dos temporários executada".to_string(),
             Acao::DestravarImpressao => "impressão destravada".to_string(),
+            Acao::TrimSemanal => "TRIM semanal ligado".to_string(),
+            Acao::PerfilDesempenho => "perfil de energia em desempenho".to_string(),
         }
     }
+}
+
+// --------------------------------------------------------------------------- ajustes (Otimização)
+
+/// O quanto um ajuste pode incomodar se não combinar com o uso da pessoa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Risco {
+    Baixo,
+    Medio,
+    Alto,
+}
+
+impl Risco {
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            Risco::Baixo => "Baixo",
+            Risco::Medio => "Médio",
+            Risco::Alto => "Alto",
+        }
+    }
+}
+
+/// Situação de um ajuste perto do que o app deixaria (os mesmos estados da tela Otimização do
+/// Windows: ● Ativo, ○ Padrão, ◐ Parcial, — Não se aplica).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EstadoAjuste {
+    /// Já está como o app deixaria.
+    Ativo,
+    /// Ainda no valor de antes; dá para aplicar.
+    Padrao,
+    /// Aplicado em parte (ex.: perfil de desempenho reduzido pelo sistema agora).
+    Parcial,
+    /// Não se aplica a esta máquina (sem SSD, sem GNOME, ferramenta ausente).
+    Inaplicavel,
+}
+
+impl EstadoAjuste {
+    pub fn rotulo(self) -> &'static str {
+        match self {
+            EstadoAjuste::Ativo => "● Ativo",
+            EstadoAjuste::Padrao => "○ Padrão",
+            EstadoAjuste::Parcial => "◐ Parcial",
+            EstadoAjuste::Inaplicavel => "— Não se aplica",
+        }
+    }
+
+    /// Se a linha tem caixinha (dá para aplicar).
+    pub fn marcavel(self) -> bool {
+        self != EstadoAjuste::Inaplicavel
+    }
+
+    /// Se ainda dá para aplicar (e por isso "Marcar recomendados" marca).
+    pub fn aplicavel(self) -> bool {
+        matches!(self, EstadoAjuste::Padrao | EstadoAjuste::Parcial)
+    }
+}
+
+/// Um ajuste da tela Otimização. É uma lista fechada, como [`Acao`]: a interface só oferece o que
+/// está aqui. Os do sistema viram uma [`Acao`] (senha, pelo binário privilegiado); os da sessão do
+/// usuário são preferências do próprio usuário (sem senha), com o valor original guardado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Ajuste {
+    Swappiness,
+    TrimAgora,
+    TrimSemanal,
+    PerfilDesempenho,
+    TelaSemApagar,
+    SemSuspenderSozinho,
+    MouseSemAceleracao,
+    LimparCachePacotes,
+}
+
+/// Todos os ajustes, na ordem da tela.
+pub const AJUSTES: &[Ajuste] = &[
+    Ajuste::Swappiness,
+    Ajuste::TrimAgora,
+    Ajuste::TrimSemanal,
+    Ajuste::PerfilDesempenho,
+    Ajuste::TelaSemApagar,
+    Ajuste::SemSuspenderSozinho,
+    Ajuste::MouseSemAceleracao,
+    Ajuste::LimparCachePacotes,
+];
+
+/// O swappiness que o app oferece aplicar.
+pub const SWAPPINESS_RECOMENDADO: u8 = 10;
+
+impl Ajuste {
+    /// Id estável (chave da caixinha, do registro e do JSON).
+    pub fn id(self) -> &'static str {
+        match self {
+            Ajuste::Swappiness => "swappiness",
+            Ajuste::TrimAgora => "trim_agora",
+            Ajuste::TrimSemanal => "trim_semanal",
+            Ajuste::PerfilDesempenho => "perfil_desempenho",
+            Ajuste::TelaSemApagar => "tela_sem_apagar",
+            Ajuste::SemSuspenderSozinho => "sem_suspender_sozinho",
+            Ajuste::MouseSemAceleracao => "mouse_sem_aceleracao",
+            Ajuste::LimparCachePacotes => "cache_apt",
+        }
+    }
+
+    pub fn por_id(id: &str) -> Option<Ajuste> {
+        AJUSTES.iter().copied().find(|a| a.id() == id)
+    }
+
+    /// O nome na linha e no diálogo de confirmação.
+    pub fn nome(self) -> &'static str {
+        match self {
+            Ajuste::Swappiness => "Swappiness 10 (menos troca em disco)",
+            Ajuste::TrimAgora => "TRIM do SSD agora",
+            Ajuste::TrimSemanal => "TRIM automático toda semana",
+            Ajuste::PerfilDesempenho => "Perfil de energia: desempenho",
+            Ajuste::TelaSemApagar => "Tela nunca apagar sozinha",
+            Ajuste::SemSuspenderSozinho => "Não suspender sozinho na tomada",
+            Ajuste::MouseSemAceleracao => "Mouse sem aceleração",
+            Ajuste::LimparCachePacotes => "Limpar cache do apt",
+        }
+    }
+
+    /// O grupo da tabela.
+    pub fn categoria(self) -> &'static str {
+        match self {
+            Ajuste::Swappiness
+            | Ajuste::TrimAgora
+            | Ajuste::TrimSemanal
+            | Ajuste::PerfilDesempenho => "Sistema (pede a sua senha)",
+            Ajuste::TelaSemApagar | Ajuste::SemSuspenderSozinho | Ajuste::MouseSemAceleracao => {
+                "Sua sessão (sem senha)"
+            }
+            Ajuste::LimparCachePacotes => "Limpeza (pede a sua senha)",
+        }
+    }
+
+    /// O que o ajuste faz, mostrado quando a linha é selecionada.
+    pub fn desc(self) -> &'static str {
+        match self {
+            Ajuste::Swappiness => {
+                "Com swappiness menor, o sistema só usa a swap (memória de troca em disco) quando a \
+                 memória está quase toda ocupada, em vez de guardar coisas no disco antes da hora. \
+                 Vale agora e depois de reiniciar."
+            }
+            Ajuste::TrimAgora => {
+                "Avisa ao SSD quais espaços estão livres, para ele manter a velocidade de gravação. \
+                 Leva de segundos a alguns minutos e não apaga nenhum arquivo. É uma ação pontual: \
+                 não tem desfazer."
+            }
+            Ajuste::TrimSemanal => {
+                "Liga o agendamento do próprio sistema para o TRIM do SSD rodar sozinho uma vez por \
+                 semana. Sem ele, o SSD perde velocidade de gravação com o tempo."
+            }
+            Ajuste::PerfilDesempenho => {
+                "Põe o plano de energia no máximo, para o processador não economizar energia no meio \
+                 de um jogo ou de um trabalho pesado. Em notebook, a bateria dura menos (e o próprio \
+                 sistema pode reduzir o perfil quando está no colo ou na bateria)."
+            }
+            Ajuste::TelaSemApagar => {
+                "O Ubuntu deixa de apagar a tela quando você para de usar o PC — bom para acompanhar \
+                 um jogo, uma renderização ou uma planilha de longa duração. Por tabela, a tela de \
+                 bloqueio (que só aparece depois da tela apagar) também deixa de surgir sozinha; em \
+                 notebook, gasta mais bateria."
+            }
+            Ajuste::SemSuspenderSozinho => {
+                "Com o cabo de energia ligado, o PC não entra em suspensão por ficar parado: \
+                 downloads, jogos e renderizações longas não são interrompidos. Na bateria nada muda."
+            }
+            Ajuste::MouseSemAceleracao => {
+                "Perfil de aceleração \"flat\": o ponteiro anda sempre a mesma distância para o mesmo \
+                 movimento do mouse (mira 1:1), como a maioria dos jogos usa. Não muda a velocidade \
+                 nem a sensibilidade, e vale para o mouse — o touchpad fica como está."
+            }
+            Ajuste::LimparCachePacotes => {
+                "Apaga os pacotes que o apt já baixou e já instalou, liberando espaço em disco. \
+                 Nenhum programa é removido; se algum pacote faltar, o apt baixa de novo. É uma \
+                 ação pontual: não tem desfazer."
+            }
+        }
+    }
+
+    pub fn risco(self) -> Risco {
+        match self {
+            // em notebook, a bateria dura menos
+            Ajuste::PerfilDesempenho => Risco::Medio,
+            _ => Risco::Baixo,
+        }
+    }
+
+    /// Se "Marcar recomendados" marca este ajuste.
+    pub fn recomendado(self) -> bool {
+        self.risco() != Risco::Alto
+    }
+
+    /// Se aplica pelo binário privilegiado (o sistema pede a senha).
+    pub fn pede_senha(self) -> bool {
+        self.acao().is_some()
+    }
+
+    /// Se dá para voltar ao valor de antes com o Desfazer.
+    pub fn tem_reverso(self) -> bool {
+        !matches!(self, Ajuste::TrimAgora | Ajuste::LimparCachePacotes)
+    }
+
+    /// A ação do binário privilegiado para os ajustes do sistema; `None` nos da sessão.
+    pub fn acao(self) -> Option<Acao> {
+        match self {
+            Ajuste::Swappiness => Some(Acao::Swappiness(SWAPPINESS_RECOMENDADO)),
+            Ajuste::TrimAgora => Some(Acao::Trim),
+            Ajuste::TrimSemanal => Some(Acao::TrimSemanal),
+            Ajuste::PerfilDesempenho => Some(Acao::PerfilDesempenho),
+            Ajuste::LimparCachePacotes => Some(Acao::LimparCachePacotes),
+            Ajuste::TelaSemApagar | Ajuste::SemSuspenderSozinho | Ajuste::MouseSemAceleracao => {
+                None
+            }
+        }
+    }
+}
+
+/// Um ajuste lido na máquina: a situação e o que vale agora ("swappiness = 60", "último TRIM: …").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EstadoDoAjuste {
+    pub ajuste: Ajuste,
+    pub estado: EstadoAjuste,
+    pub atual: String,
+}
+
+impl EstadoDoAjuste {
+    pub fn novo(ajuste: Ajuste, estado: EstadoAjuste, atual: impl Into<String>) -> Self {
+        EstadoDoAjuste {
+            ajuste,
+            estado,
+            atual: atual.into(),
+        }
+    }
+}
+
+/// A msg do topo da tela Otimização: "N de M ajustes estão ativos." (os que não se aplicam contam
+/// no total, como no Windows).
+pub fn resumo_ajustes(lista: &[EstadoDoAjuste]) -> String {
+    let ativos = lista
+        .iter()
+        .filter(|i| i.estado == EstadoAjuste::Ativo)
+        .count();
+    format!("{ativos} de {} ajustes estão ativos.", lista.len())
+}
+
+/// Os ajustes que ficam marcados ao abrir a tela ou com "Marcar recomendados": os recomendados que
+/// ainda não estão ativos e se aplicam a esta máquina.
+pub fn recomendados(lista: &[EstadoDoAjuste]) -> Vec<&'static str> {
+    lista
+        .iter()
+        .filter(|i| i.estado.aplicavel() && i.ajuste.recomendado())
+        .map(|i| i.ajuste.id())
+        .collect()
 }
 
 /// Conjunto de resultados, na ordem em que a tela mostra.
@@ -266,6 +535,8 @@ mod testes {
             Acao::LimparDns,
             Acao::LimparTemporarios,
             Acao::DestravarImpressao,
+            Acao::TrimSemanal,
+            Acao::PerfilDesempenho,
         ];
         let mut rotulos: Vec<String> = Vec::new();
         for a in acoes {
@@ -282,6 +553,54 @@ mod testes {
         assert!(Acao::DestravarImpressao
             .confirmacao()
             .contains("não são tocadas"));
+    }
+
+    #[test]
+    fn todo_ajuste_tem_nome_descricao_risco_e_mapeia_para_uma_acao_ou_para_a_sessao() {
+        let mut ids: Vec<&str> = Vec::new();
+        for a in AJUSTES {
+            assert_eq!(Ajuste::por_id(a.id()), Some(*a));
+            assert!(a.nome().len() > 8, "{}", a.id());
+            assert!(a.desc().len() > 90, "{}", a.desc());
+            assert!(!a.categoria().is_empty());
+            // os do sistema passam pelo helper (com senha); os da sessão, não
+            assert_eq!(a.pede_senha(), a.acao().is_some(), "{}", a.id());
+            // ajuste sem reverso é só o que não muda configuração (ações pontuais)
+            if !a.tem_reverso() {
+                assert!(
+                    matches!(a.acao(), Some(Acao::Trim) | Some(Acao::LimparCachePacotes)),
+                    "{}",
+                    a.id()
+                );
+            }
+            ids.push(a.id());
+        }
+        ids.sort();
+        let total = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), total);
+        assert_eq!(AJUSTES.len(), 8);
+        assert_eq!(Ajuste::Swappiness.acao(), Some(Acao::Swappiness(10)));
+        assert_eq!(Ajuste::TelaSemApagar.acao(), None);
+    }
+
+    #[test]
+    fn resumo_conta_os_ativos_e_recomendados_sao_os_que_faltam() {
+        use EstadoAjuste::{Ativo, Inaplicavel, Padrao, Parcial};
+        let lista = [
+            EstadoDoAjuste::novo(Ajuste::Swappiness, Ativo, "swappiness = 10"),
+            EstadoDoAjuste::novo(Ajuste::TrimAgora, Padrao, "último TRIM: nunca"),
+            EstadoDoAjuste::novo(Ajuste::PerfilDesempenho, Parcial, "desempenho (reduzido)"),
+            EstadoDoAjuste::novo(Ajuste::TelaSemApagar, Inaplicavel, "sem GNOME"),
+        ];
+        assert_eq!(resumo_ajustes(&lista), "1 de 4 ajustes estão ativos.");
+        assert_eq!(recomendados(&lista), ["trim_agora", "perfil_desempenho"]);
+        assert!(!Inaplicavel.marcavel() && Padrao.marcavel() && Ativo.marcavel());
+        assert!(!Ativo.aplicavel() && !Inaplicavel.aplicavel());
+        assert_eq!(Risco::Baixo.rotulo(), "Baixo");
+        assert_eq!(EstadoAjuste::Inaplicavel.rotulo(), "— Não se aplica");
+        let json = serde_json::to_string(&lista[1]).unwrap();
+        assert!(json.contains("\"ajuste\":\"TrimAgora\""), "{json}");
     }
 
     #[test]

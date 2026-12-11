@@ -5,15 +5,21 @@
 //! (`driverprecision-priv`), que a GUI chama por `pkexec` e que pede a senha do usuário.
 
 mod checks;
+mod otimizacao;
 mod paginas;
 
+pub use otimizacao::{
+    ajuste_usuario, aplicar_usuario, caminho_registro, desfazer_usuario, ler_registro,
+    salvar_registro, sessao_grafica, AjusteUsuario, Gsettings, OtimizacaoLinux, PaginaOtimizacao,
+    Preferencias, RegistroUsuario, AJUSTES_USUARIO,
+};
 pub use paginas::{
     DadosDrivers, DispositivoDriver, DriversLinux, EstadoComponente, EstadoJogos,
-    FirmwareAtualizacao, JogosLinux, OtimizacaoLinux, VERIFICACOES_OTIMIZACAO,
+    FirmwareAtualizacao, JogosLinux,
 };
 
 use crate::Fonte;
-use dp_core::{Acao, Relatorio, Resultado};
+use dp_core::{Acao, Ajuste, Relatorio, Resultado};
 
 /// Uma verificação disponível: id estável (usado pela UI e pelos testes), nome e categoria na tela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +128,59 @@ pub fn comando_privilegiado(acao: Acao) -> Vec<String> {
         Acao::LimparDns => vec!["dns-limpar".to_string()],
         Acao::LimparTemporarios => vec!["tmp-limpar".to_string()],
         Acao::DestravarImpressao => vec!["impressao-destravar".to_string()],
+        Acao::TrimSemanal => vec!["trim-semanal".to_string()],
+        Acao::PerfilDesempenho => vec!["perfil-desempenho".to_string()],
     }
+}
+
+/// Os argumentos para o helper executar várias ações numa chamada só (o polkit pede a senha uma
+/// vez por chamada). Uma ação só é chamada pelo verbete dela; duas ou mais vão pelo verbete
+/// `lote`, unidas por `+`, na ordem da tela e sem repetição. Ações que a janela nunca junta
+/// (pacotes, firmware) não entram: só as sem argumento de lista, mais o swappiness.
+pub fn comando_privilegiado_lote(acoes: &[Acao]) -> Vec<String> {
+    let mut nomes: Vec<String> = Vec::new();
+    for acao in acoes {
+        let args = comando_privilegiado(*acao);
+        let nome = match args.as_slice() {
+            [uma] => uma.clone(),
+            [verbo, valor] if verbo == "swappiness" => format!("swappiness-{valor}"),
+            _ => continue,
+        };
+        if !nomes.contains(&nome) {
+            nomes.push(nome);
+        }
+    }
+    match nomes.as_slice() {
+        [] => Vec::new(),
+        // sozinho não é lote: vai o verbete do próprio ajuste (o swappiness com o valor separado)
+        [uma] => match uma.strip_prefix("swappiness-") {
+            Some(valor) => vec!["swappiness".to_string(), valor.to_string()],
+            None => vec![uma.clone()],
+        },
+        _ => vec!["lote".to_string(), nomes.join("+")],
+    }
+}
+
+/// Os argumentos para o helper desfazer só alguns ajustes da tela Otimização (os do sistema que
+/// têm reverso). Lista vazia: nada a desfazer por lá, e a chamada é `None`.
+pub fn comando_desfazer(ajustes: &[Ajuste]) -> Option<Vec<String>> {
+    let mut nomes: Vec<&str> = Vec::new();
+    for a in ajustes {
+        if !a.tem_reverso() {
+            continue;
+        }
+        match a {
+            Ajuste::Swappiness => nomes.push("swappiness"),
+            Ajuste::TrimSemanal => nomes.push("trim-semanal"),
+            Ajuste::PerfilDesempenho => nomes.push("perfil-desempenho"),
+            _ => {}
+        }
+    }
+    (!nomes.is_empty()).then(|| {
+        let mut args: Vec<String> = vec!["desfazer".to_string()];
+        args.extend(nomes.iter().map(|n| n.to_string()));
+        args
+    })
 }
 
 /// A Saúde do Linux rodando sobre uma [`Fonte`].
@@ -187,6 +245,8 @@ mod testes {
             (Acao::LimparDns, vec!["dns-limpar"]),
             (Acao::LimparTemporarios, vec!["tmp-limpar"]),
             (Acao::DestravarImpressao, vec!["impressao-destravar"]),
+            (Acao::TrimSemanal, vec!["trim-semanal"]),
+            (Acao::PerfilDesempenho, vec!["perfil-desempenho"]),
         ];
         for (acao, esperado) in casos {
             assert_eq!(
@@ -197,16 +257,181 @@ mod testes {
     }
 
     #[test]
+    fn lote_junta_so_as_acoes_sem_lista_numa_chamada_so() {
+        let l = |acoes: &[Acao]| comando_privilegiado_lote(acoes);
+        assert!(l(&[]).is_empty());
+        assert_eq!(
+            l(&[Acao::TrimSemanal]),
+            vec!["trim-semanal".to_string()],
+            "uma ação só vai pelo verbete dela"
+        );
+        assert_eq!(
+            l(&[Acao::Swappiness(10)]),
+            vec!["swappiness".to_string(), "10".to_string()],
+            "o swappiness sozinho vai com o valor separado, como o helper espera"
+        );
+        assert_eq!(
+            l(&[
+                Acao::PerfilDesempenho,
+                Acao::Swappiness(10),
+                Acao::TrimSemanal,
+                Acao::Swappiness(10),
+            ]),
+            vec![
+                "lote".to_string(),
+                "perfil-desempenho+swappiness-10+trim-semanal".to_string()
+            ]
+        );
+        // pacotes e firmware nunca entram num lote
+        assert_eq!(
+            l(&[Acao::Swappiness(10), Acao::Trim, Acao::LimparCachePacotes]),
+            vec![
+                "lote".to_string(),
+                "swappiness-10+trim+apt-limpar".to_string()
+            ]
+        );
+    }
+
+    #[test]
     fn ids_das_verificacoes_sao_unicos() {
-        for (nome, lista) in [
-            ("Saúde", VERIFICACOES),
-            ("Otimização", VERIFICACOES_OTIMIZACAO),
-        ] {
-            let mut ids: Vec<&str> = lista.iter().map(|v| v.id).collect();
-            ids.sort();
-            let total = ids.len();
-            ids.dedup();
-            assert_eq!(ids.len(), total, "id repetido em {nome}");
+        let mut ids: Vec<&str> = VERIFICACOES.iter().map(|v| v.id).collect();
+        ids.sort();
+        let total = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), total, "id repetido em Saúde");
+        assert_eq!(total, 17);
+    }
+
+    #[test]
+    fn desfazer_da_otimizacao_so_pedeba_ao_helper_o_que_tem_reverso() {
+        use dp_core::AJUSTES;
+        // tudo: os três do sistema que têm reverso; TRIM agora e cache do apt não têm
+        assert_eq!(
+            comando_desfazer(AJUSTES),
+            Some(
+                [
+                    "desfazer",
+                    "swappiness",
+                    "trim-semanal",
+                    "perfil-desempenho"
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+            )
+        );
+        // só ajustes da sessão ou pontuais: nada a pedir ao helper
+        assert_eq!(
+            comando_desfazer(&[Ajuste::TelaSemApagar, Ajuste::TrimAgora]),
+            None
+        );
+        assert_eq!(comando_desfazer(&[]), None);
+        assert_eq!(
+            comando_desfazer(&[Ajuste::PerfilDesempenho, Ajuste::LimparCachePacotes]),
+            Some(vec![
+                "desfazer".to_string(),
+                "perfil-desempenho".to_string()
+            ])
+        );
+    }
+}
+
+/// Apoio dos testes dos módulos do Linux.
+#[cfg(test)]
+pub(super) mod apoio {
+    use std::collections::HashMap;
+    use std::io;
+    use std::path::PathBuf;
+
+    use crate::{Espaco, Fonte, Saida};
+
+    /// Fonte falsa: arquivos, pastas e tamanhos na memória; cada programa devolve a saída
+    /// programada (por programa, ou por programa e argumentos) com o código escolhido.
+    #[derive(Clone, Default)]
+    pub(super) struct FonteFalsa {
+        pub arquivos: HashMap<String, String>,
+        /// Resposta por programa ("lsblk") ou por programa e argumentos ("systemctl show").
+        pub comandos: HashMap<String, String>,
+        /// Código de saída de um comando (por programa e argumentos); sem entrada, 0.
+        pub codigos: HashMap<String, i32>,
+        pub pastas: HashMap<String, Vec<String>>,
+        pub tamanhos: HashMap<String, u64>,
+        pub home: Option<PathBuf>,
+    }
+
+    impl FonteFalsa {
+        pub fn nova() -> Self {
+            FonteFalsa {
+                home: Some(PathBuf::from("/home/teste")),
+                ..Default::default()
+            }
+        }
+
+        pub fn cmd(mut self, programa: &str, saida: &str) -> Self {
+            self.comandos
+                .insert(programa.to_string(), saida.to_string());
+            self
+        }
+
+        /// `programa args...` (argumentos separados por espaço) devolve `saida` com `codigo`.
+        pub fn cmd_args(mut self, chamada: &str, saida: &str, codigo: i32) -> Self {
+            self.comandos.insert(chamada.to_string(), saida.to_string());
+            self.codigos.insert(chamada.to_string(), codigo);
+            self
+        }
+
+        pub fn arq(mut self, caminho: &str, conteudo: &str) -> Self {
+            self.arquivos
+                .insert(caminho.to_string(), conteudo.to_string());
+            self
+        }
+
+        pub fn pasta(mut self, diretorio: &[&str]) -> Self {
+            for d in diretorio {
+                self.pastas.insert(
+                    d.to_string(),
+                    (1..=3).map(|i| format!("app{i}.desktop")).collect(),
+                );
+            }
+            self
+        }
+    }
+
+    impl Fonte for FonteFalsa {
+        fn ler(&self, caminho: &str) -> io::Result<String> {
+            self.arquivos
+                .get(caminho)
+                .cloned()
+                .ok_or(io::Error::new(io::ErrorKind::NotFound, "não tem"))
+        }
+        fn existe(&self, _caminho: &str) -> bool {
+            false
+        }
+        fn listar(&self, diretorio: &str) -> io::Result<Vec<String>> {
+            self.pastas
+                .get(diretorio)
+                .cloned()
+                .ok_or(io::Error::new(io::ErrorKind::NotFound, "não tem"))
+        }
+        fn comando(&self, programa: &str, args: &[&str]) -> io::Result<Saida> {
+            let chave = format!("{programa} {}", args.join(" "));
+            self.comandos
+                .get(&chave)
+                .or_else(|| self.comandos.get(programa))
+                .map(|s| Saida {
+                    codigo: self.codigos.get(&chave).copied().unwrap_or(0),
+                    ..Saida::ok(s)
+                })
+                .ok_or(io::Error::new(io::ErrorKind::NotFound, "não tem"))
+        }
+        fn espaco(&self, _caminho: &str) -> io::Result<Espaco> {
+            Ok(Espaco { total: 1, livre: 1 })
+        }
+        fn tamanho(&self, diretorio: &str) -> u64 {
+            self.tamanhos.get(diretorio).copied().unwrap_or(0)
+        }
+        fn home(&self) -> Option<PathBuf> {
+            self.home.clone()
         }
     }
 }

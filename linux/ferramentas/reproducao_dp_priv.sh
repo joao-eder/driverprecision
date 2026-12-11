@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Confere, sem tocar no sistema, o comportamento do helper privilegiado (crate dp-priv).
 # Foi escrito para reproduzir o defeito da versão 0.2.1 (../../TROUBLESHOOTING.md) e passou a
-# servir de conferência da correção da 0.2.2 e das ações novas da 0.3.0: cada passo mostra o que
+# servir de conferência da correção da 0.2.2, das ações novas da 0.3.0 e dos ajustes da 0.4.0
+# (TRIM semanal, perfil de energia, lote e desfazer só do pedido): cada passo mostra o que
 # era esperado, e o último passo (13) compara o resultado com o esperado e faz o script sair com
 # erro se algo divergir.
 #
@@ -9,7 +10,8 @@
 # em /var/lib, arquivos do sysctl e o swappiness em /proc) por arquivos temporários. Põe FALSOS
 # no PATH: apt-get, fwupdmgr, fstrim, resolvectl, systemd-tmpfiles, lpstat, cancel, cupsenable e
 # sysctl apenas anotam os argumentos recebidos (o sysctl falso, como o kernel, grava o valor no
-# arquivo que faz papel de /proc/sys/vm/swappiness). O binário de teste roda sem root.
+# arquivo que faz papel de /proc/sys/vm/swappiness; os de systemctl e powerprofilesctl guardam a
+# situação do fstrim.timer e do perfil de energia em arquivos). O binário de teste roda sem root.
 #
 # Os passos 5, 6 e 12 usam o apt-get REAL, mas em modo simulação (-s): um wrapper acrescenta o
 # -s, então o apt só calcula o que faria — não instala nem remove nada e não precisa de root.
@@ -70,7 +72,34 @@ esac
 [ -n "\$v" ] && echo "\$v" > "$T/sistema/proc-swappiness"
 exit 0
 EOF
-chmod +x "$T/fake/lpstat" "$T/fake/sysctl"
+# systemctl falso: a situação do fstrim.timer fica em dois arquivos ("código palavra"). is-enabled
+# devolve 0 (ligado) ou 1 (desligado); is-active, 0 (ativo) ou 3 (parado). Com DP_SYSTEMCTL_FALHA o
+# enable falha, como acontece onde o polkit recusa.
+cat > "$T/fake/systemctl" <<EOF
+#!/bin/sh
+echo "systemctl \$*" >> $T/chamadas.log
+LIG="\$(cat $T/sistema/fstrim-ligado)"; ATIVO="\$(cat $T/sistema/fstrim-ativo)"
+case "\$1" in
+  is-enabled) echo "\${LIG#* }"; exit "\${LIG%% *}" ;;
+  is-active) echo "\${ATIVO#* }"; exit "\${ATIVO%% *}" ;;
+  start) echo "0 active" > "$T/sistema/fstrim-ativo"; exit 0 ;;
+  enable) [ "\${DP_SYSTEMCTL_FALHA:-}" = 1 ] && exit 1
+          echo "0 enabled" > "$T/sistema/fstrim-ligado"; echo "0 active" > "$T/sistema/fstrim-ativo"; exit 0 ;;
+  disable) echo "1 disabled" > "$T/sistema/fstrim-ligado"; echo "3 inactive" > "$T/sistema/fstrim-ativo"; exit 0 ;;
+esac
+exit 0
+EOF
+# powerprofilesctl falso: get lê o arquivo; set grava (com DP_PERFIL_FALHA o set falha).
+cat > "$T/fake/powerprofilesctl" <<EOF
+#!/bin/sh
+echo "powerprofilesctl \$*" >> $T/chamadas.log
+case "\$1" in
+  get) cat $T/sistema/perfil ;;
+  set) [ "\${DP_PERFIL_FALHA:-}" = 1 ] && exit 1; echo "\$2" > "$T/sistema/perfil" ;;
+esac
+exit 0
+EOF
+chmod +x "$T/fake/lpstat" "$T/fake/sysctl" "$T/fake/systemctl" "$T/fake/powerprofilesctl"
 BIN="$T/target/debug/driverprecision-priv"
 compilar() {
   (cd "$T" && CARGO_TARGET_DIR="$T/target" cargo build -q --offline 2>/dev/null) \
@@ -194,6 +223,61 @@ cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9f.log"
 ls "$ARQ" 2>&1; VALOR9F="$(cat "$SISTEMA/proc-swappiness")"; echo "valor agora: $VALOR9F"
 cat "$CAMINHO"; cp "$CAMINHO" "$T/registro.9f.json"
 
+# --------------------------------------------- -- ajustes novos da 0.4.0 (tudo com programas falsos)
+echo; echo "## 9g) TRIM semanal com o fstrim.timer desligado  (esperado: consulta; systemctl enable --now fstrim.timer; registrado como estava desligado)"
+printf '1 disabled\n' > "$SISTEMA/fstrim-ligado"; printf '3 inactive\n' > "$SISTEMA/fstrim-ativo"
+: > "$T/chamadas.log"
+"$BIN" trim-semanal; R9g=$?; echo "rc=$R9g"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9g.log"
+cat "$CAMINHO"; cp "$CAMINHO" "$T/registro.9g.json"
+echo; echo "## 9h) de novo, já ligado  (esperado: 'o TRIM semanal já está ligado; nada a fazer'; só as duas consultas)"
+: > "$T/chamadas.log"
+"$BIN" trim-semanal; R9h=$?; echo "rc=$R9h"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9h.log"
+cp "$CAMINHO" "$T/registro.9h.json"
+echo; echo "## 9i) ligado mas parado  (esperado: as duas consultas e só systemctl start fstrim.timer; nada novo no registro)"
+printf '3 inactive\n' > "$SISTEMA/fstrim-ativo"; : > "$T/chamadas.log"
+"$BIN" trim-semanal; R9i=$?; echo "rc=$R9i"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9i.log"
+cp "$CAMINHO" "$T/registro.9i.json"
+echo; echo "## 9j) perfil de energia balanced → desempenho  (esperado: powerprofilesctl get; powerprofilesctl set performance; 'balanced' no registro)"
+printf 'balanced\n' > "$SISTEMA/perfil"; : > "$T/chamadas.log"
+"$BIN" perfil-desempenho; R9j=$?; echo "rc=$R9j"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9j.log"
+echo "perfil agora: $(cat "$SISTEMA/perfil")"; PERFIL9J="$(cat "$SISTEMA/perfil")"; cp "$CAMINHO" "$T/registro.9j.json"
+echo; echo "## 9k) de novo, já em desempenho  (esperado: só powerprofilesctl get)"
+: > "$T/chamadas.log"
+"$BIN" perfil-desempenho; R9k=$?; echo "rc=$R9k"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9k.log"
+echo; echo "## 9l) lote swappiness-10+apt-limpar  (esperado, nesta ordem: sysctl -q -p ARQUIVO; apt-get clean)"
+: > "$T/chamadas.log"
+"$BIN" lote swappiness-10+apt-limpar; R9l=$?; echo "rc=$R9l"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9l.log"
+echo "valor agora: $(cat "$SISTEMA/proc-swappiness")"; VALOR9L="$(cat "$SISTEMA/proc-swappiness")"
+cp "$CAMINHO" "$T/registro.9l.json"
+echo; echo "## 9m) lote fora da lista  (esperado: código 2 e nenhuma chamada, nem da parte válida)"
+: > "$T/chamadas.log"
+"$BIN" lote trim+instalar; R9m=$?; echo "rc=$R9m"
+"$BIN" lote trim; R9m2=$?; echo "rc=$R9m2"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9m.log"
+echo; echo "## 9n) desfazer só do perfil  (esperado: powerprofilesctl set balanced; TRIM semanal e swappiness continuam no registro)"
+: > "$T/chamadas.log"
+"$BIN" desfazer perfil-desempenho; R9n=$?; echo "rc=$R9n"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9n.log"
+echo "perfil agora: $(cat "$SISTEMA/perfil")"; PERFIL9N="$(cat "$SISTEMA/perfil")"
+cp "$CAMINHO" "$T/registro.9n.json"
+echo; echo "## 9o) desfazer do TRIM semanal e do swappiness  (esperado, nesta ordem: sysctl -q -w vm.swappiness=60; systemctl disable --now fstrim.timer)"
+: > "$T/chamadas.log"
+"$BIN" desfazer trim-semanal swappiness; R9o=$?; echo "rc=$R9o"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9o.log"
+echo "timer: $(cat "$SISTEMA/fstrim-ligado"), $(cat "$SISTEMA/fstrim-ativo"); valor agora: $(cat "$SISTEMA/proc-swappiness")"
+VALOR9O="$(cat "$SISTEMA/proc-swappiness")"; cp "$CAMINHO" "$T/registro.9o.json"
+echo; echo "## 9p) desfazer de ação sem reverso  (esperado: código 2; nenhuma chamada)"
+: > "$T/chamadas.log"
+"$BIN" desfazer trim; R9p=$?; echo "rc=$R9p"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9p.log"
+# o estado que o passo 11 encontra: timer desligado (como ficou no 9o) e perfil em balanced
+
 # Daqui em diante o registro é impossível: onde o helper criaria a pasta existe um arquivo comum.
 : > "$T/chamadas.log"; rm -f "$CAMINHO" "$ARQ"; echo 60 > "$SISTEMA/proc-swappiness"; printf 'arquivo' > "$T/bloq"
 sed -i 's#/acoes.json";#/bloq/acoes.json";#' "$T/src/main.rs"
@@ -202,9 +286,11 @@ compilar_com "$T/bloq/acoes.json" || { echo "build falhou (ou o binário não tr
 echo; echo "## 10) registro impossível (o caminho é um arquivo): instalar  (esperado: recusar)"
 "$BIN" instalar mangohud; R10=$?; echo "rc=$R10"
 echo; echo "## 11) registro impossível: as demais ações  (esperado: todas recusadas com código 1; nenhuma chamada além das leituras do CUPS)"
-R11=""; for a in "firmware" "trim" "apt-limpar" "dns-limpar" "tmp-limpar" "impressao-destravar" "swappiness 10"; do
+R11=""; for a in "firmware" "trim" "apt-limpar" "dns-limpar" "tmp-limpar" "impressao-destravar" "swappiness 10" "trim-semanal" "perfil-desempenho"; do
   DP_FILA_PARADA=1 "$BIN" $a; c=$?; R11="$R11 $c"; echo "   $a → rc=$c"
 done
+echo "lote com duas ações válidas, sem registro  (esperado: código 1; nenhuma chamada)"
+"$BIN" lote trim+apt-limpar; R11l=$?; echo "   lote trim+apt-limpar → rc=$R11l"
 echo "chamadas feitas mesmo sem conseguir registrar:"; cat "$T/chamadas.log"; echo "(fim)"; cp "$T/chamadas.log" "$T/chamadas.10-11.log"
 echo "arquivo de sysctl (esperado: não existe):"; ls "$ARQ" 2>&1
 
@@ -278,11 +364,64 @@ confere "passo 9f (desfazer): chamada" "sysctl -q -w vm.swappiness=60" "$(cat "$
 confere "passo 9f (desfazer): arquivo removido" "não" "$(existe "$ARQ")"
 confere "passo 9f (desfazer): valor devolvido" 60 "$VALOR9F"
 confere "passo 9f (desfazer): registro zerado (o desfazer limpa também o histórico das limpezas)" "[]" "$(vazio "$T/registro.9f.json")"
+confere "passo 9g (TRIM semanal desligado): código de saída" 0 "$R9g"
+confere "passo 9g (TRIM semanal desligado): consulta e liga" \
+"systemctl is-enabled fstrim.timer
+systemctl enable --now fstrim.timer" "$(cat "$T/chamadas.9g.log")"
+confere "passo 9g (TRIM semanal desligado): uma entrada no registro" 1 \
+  "$(grep -c '"acao": "trim-semanal"' "$T/registro.9g.json")"
+confere "passo 9g (TRIM semanal desligado): a entrada guarda 'desligado'" 1 "$(grep -c 'desligado' "$T/registro.9g.json")"
+confere "passo 9h (já ligado): código de saída" 0 "$R9h"
+confere "passo 9h (já ligado): só as consultas" \
+"systemctl is-enabled fstrim.timer
+systemctl is-active fstrim.timer" "$(cat "$T/chamadas.9h.log")"
+confere "passo 9h (já ligado): registro não muda" "$(vazio "$T/registro.9g.json")" "$(vazio "$T/registro.9h.json")"
+confere "passo 9i (ligado mas parado): código de saída" 0 "$R9i"
+confere "passo 9i (ligado mas parado): as duas consultas e só iniciar o timer (não liga de novo)" \
+"systemctl is-enabled fstrim.timer
+systemctl is-active fstrim.timer
+systemctl start fstrim.timer" "$(cat "$T/chamadas.9i.log")"
+confere "passo 9i (ligado mas parado): registro não muda (nada a desfazer)" "$(vazio "$T/registro.9h.json")" "$(vazio "$T/registro.9i.json")"
+confere "passo 9j (perfil): código de saída" 0 "$R9j"
+confere "passo 9j (perfil): lê o perfil atual e troca" \
+"powerprofilesctl get
+powerprofilesctl set performance" "$(cat "$T/chamadas.9j.log")"
+confere "passo 9j (perfil): perfil agora" performance "$PERFIL9J"
+confere "passo 9j (perfil): uma entrada no registro" 1 "$(grep -c '"acao": "perfil-desempenho"' "$T/registro.9j.json")"
+confere "passo 9j (perfil): o perfil de antes (balanced) no registro" 1 "$(grep -c 'balanced' "$T/registro.9j.json")"
+confere "passo 9k (já em desempenho): código de saída" 0 "$R9k"
+confere "passo 9k (já em desempenho): só a leitura" "powerprofilesctl get" "$(cat "$T/chamadas.9k.log")"
+confere "passo 9l (lote): código de saída" 0 "$R9l"
+confere "passo 9l (lote): as duas ações, na ordem dada" \
+"sysctl -q -p $ARQ
+apt-get clean" "$(cat "$T/chamadas.9l.log")"
+confere "passo 9l (lote): swappiness aplicado" 10 "$VALOR9L"
+confere "passo 9m (lote fora da lista): recusado, nada roda" "2 2" "$R9m $R9m2"
+confere "passo 9m (lote fora da lista): nenhuma chamada" "" "$(cat "$T/chamadas.9m.log")"
+confere "passo 9n (desfazer só do perfil): código de saída" 0 "$R9n"
+confere "passo 9n (desfazer só do perfil): devolve o perfil de antes" "powerprofilesctl set balanced" "$(cat "$T/chamadas.9n.log")"
+confere "passo 9n (desfazer só do perfil): perfil agora" balanced "$PERFIL9N"
+confere "passo 9n (desfazer só do perfil): a entrada do perfil sai do registro" 0 "$(grep -c '"acao": "perfil-desempenho"' "$T/registro.9n.json")"
+confere "passo 9n (desfazer só do perfil): o TRIM semanal continua no registro" 1 \
+  "$(grep -c '"acao": "trim-semanal"' "$T/registro.9n.json")"
+confere "passo 9n (desfazer só do perfil): swappiness continua no registro" 1 "$(grep -c '"acao": "swappiness"' "$T/registro.9n.json")"
+confere "passo 9o (desfazer do TRIM semanal e do swappiness): código de saída" 0 "$R9o"
+confere "passo 9o (desfazer do TRIM semanal e do swappiness): na ordem inversa" \
+"sysctl -q -w vm.swappiness=60
+systemctl disable --now fstrim.timer" "$(cat "$T/chamadas.9o.log")"
+confere "passo 9o (desfazer do TRIM semanal e do swappiness): valor devolvido" 60 "$VALOR9O"
+confere "passo 9o (desfazer do TRIM semanal e do swappiness): arquivo removido" "não" "$(existe "$ARQ")"
+confere "passo 9o (desfazer do TRIM semanal e do swappiness): timer desligado de novo" "1 disabled" "$(cat "$SISTEMA/fstrim-ligado")"
+confere "passo 9p (desfazer de ação sem reverso): recusado" 2 "$R9p"
+confere "passo 9p (desfazer de ação sem reverso): nenhuma chamada" "" "$(cat "$T/chamadas.9p.log")"
 confere "passo 10 (sem registro, instalar): recusado" 1 "$R10"
-confere "passo 11 (sem registro): todas as ações recusadas com código 1" " 1 1 1 1 1 1 1" "$R11"
-confere "passos 10 e 11: sem registro nenhuma chamada além das leituras do CUPS" \
+confere "passo 11 (sem registro): todas as ações recusadas com código 1" " 1 1 1 1 1 1 1 1 1" "$R11"
+confere "passo 11 (sem registro): lote recusado" 1 "$R11l"
+confere "passos 10 e 11: sem registro nenhuma chamada além das leituras do CUPS, do timer e do perfil" \
 "lpstat -p
-lpstat -W not-completed -o" "$(cat "$T/chamadas.10-11.log")"
+lpstat -W not-completed -o
+systemctl is-enabled fstrim.timer
+powerprofilesctl get" "$(cat "$T/chamadas.10-11.log")"
 confere "passo 11 (sem registro): arquivo de swappiness não é gravado" "não" "$(existe "$ARQ")"
 confere "fonte testado = original, salvo os caminhos do sistema" "" \
   "$(diff <(grep -v '^const ' "$ORIG") <(grep -v '^const ' "$T/src/main.rs"))"

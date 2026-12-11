@@ -37,16 +37,16 @@ Repositório: <https://github.com/joao-eder/driverprecision> (público, licença
 
 O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** no fim das cópias locais deste arquivo (a cópia do repositório é genérica de propósito).
 
-## 3. Estado atual (10/12/2026)
+## 3. Estado atual (11/12/2026)
 
 | | Versão publicada | Situação |
 |---|---|---|
 | **Windows** (Python/Tkinter) | **v1.6.1** — release de 08/12/2026 (`DriverPrecision.exe`, `.zip` do código-fonte, `SHA256SUMS.txt`) | **Completa e em produção.** Correções de segurança e integridade da auditoria. Continua recebendo correções até o port para Rust. |
-| **Linux** (Rust/egui) | **linux-v0.2.2** — release de 10/12/2026 (`driverprecision_0.2.2-1_amd64.deb`) | As quatro páginas estão implementadas e a leitura funciona. O defeito que impedia **Instalar** e **Desfazer** foi corrigido na 0.2.2 e é coberto por testes com executor falso, mas **nenhuma ação com senha já foi executada de verdade**: falta a validação em uso pelo mantenedor. |
+| **Linux** (Rust/egui) | **linux-v0.4.0** — 11/12/2026 (`driverprecision_0.4.0-1_amd64.deb`; publicada pelo workflow logo depois do merge) | As quatro páginas no modelo do app do Windows: caixinha, *Instalar*/*Aplicar*, *Desfazer* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)); *Otimização* com os 8 ajustes. A janela foi refeita depois de o mantenedor testar a 0.3.0 (botões difíceis de clicar; *Otimização* que só verificava). **Nenhuma ação com senha já foi executada de verdade**: falta a validação em uso pelo mantenedor. |
 | **Windows em Rust** | — | Não começou. É a próxima fase, depois da validação do Linux. |
 | **macOS** | — | Não começou. |
 
-Última verificação executada **[conferido, 10/12/2026, Ubuntu 24.04.5]**: 129 testes do Python passaram; 49 testes do Rust passaram (40 antes da correção do helper, 12 deles novos no `dp-priv`); `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela do Linux compilou e abriu. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
+Última verificação executada **[conferido, 11/12/2026, Ubuntu 24.04.5, ramo da 0.4.0]**: 133 testes do Rust passaram com a janela (105 sem ela: `dp-core` 9, `dp-platform` 53, `dp-priv` 43; e 28 da janela); `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela nova foi aberta em X11 e recebeu cliques de verdade (menu, marcação, confirmação e cancelamento, *Detalhes*). Os 129 testes do Python passaram em 10/12/2026 e o Python não mudou desde então. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
 
 ## 4. História (o essencial)
 
@@ -56,6 +56,8 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 4. **08/12/2026 — Linux em Rust.** PR #2 (Saúde somente leitura), #5 (`.deb` e release Linux), #6 (as quatro páginas + ações privilegiadas via `pkexec`), #8 (menu clicável → v0.2.1), #7 (o `.deb` deixa de ficar escondido como prévia), #3/#9/#10/#11 (correções nos portões de release), #4 (limpeza de artefatos de build).
 5. **10/12/2026 — backup completo, auditoria e documentação** (estes documentos). A auditoria achou defeitos no helper privilegiado do Linux.
 6. **10/12/2026 — correção do helper privilegiado e linux-v0.2.2** (PR #14): verbos do `apt-get`, desfazer, registro antes de executar em todas as ações e data legível; caminho feliz testado com executor falso; texto de notas e título das releases Linux corrigido no workflow (o título da própria `linux-v0.2.2` saiu sem o número e foi corrigido à mão; o workflow, no PR #15).
+7. **11/12/2026 — linux-v0.3.0** (PR #16 a #19): ações novas no helper, SMART pelo udisks2 ([D-22](DECISIONS.md#d-22)), itens com ação e diálogo de confirmação ([D-23](DECISIONS.md#d-23)). O mantenedor testou e relatou botões difíceis de clicar e uma tela *Otimização* que só verificava.
+8. **11/12/2026 — linux-v0.4.0: a janela refeita no modelo do Windows** ([D-24](DECISIONS.md#d-24)): caixinhas e barra de seleção, *Aplicar* em lote com uma senha, os 8 ajustes da Otimização, *Desfazer* por ajuste, área *Reparos* na Saúde, categorias sem colapso, botões sempre no lugar e redesenho a cada mudança de estado.
 
 O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
 
@@ -64,14 +66,14 @@ O histórico completo, com datas e justificativas de cada mudança, está no [CH
 Duas implementações independentes no mesmo repositório, sem código compartilhado:
 
 - **Windows — Python 3.10+ só com biblioteca padrão + Tkinter.** 7 módulos na raiz (6.647 linhas): `driverprecision.py` é o núcleo (inventário, fontes de driver, avaliação, download, instalação, linha de comando); `driverprecision_gui.py`/`_abas.py`/`_tema.py` são a interface; `_jogos.py`, `_otimiza.py` e `_saude.py` são os domínios. Vira `DriverPrecision.exe` com PyInstaller.
-- **Linux — Rust + `egui`/`eframe`.** Workspace em `linux/` com 4 crates (4.541 linhas): `dp-core` (regras puras, sem chamada de sistema), `dp-platform` (leitura do sistema atrás da trait `Fonte`), `driverprecision` (janela e linha de comando) e `dp-priv` (o único binário com privilégio). Vira `.deb` com `linux/pacote.sh`.
+- **Linux — Rust + `egui`/`eframe`.** Workspace em `linux/` com 4 crates (12.903 linhas em 11/12/2026): `dp-core` (regras puras, sem chamada de sistema), `dp-platform` (leitura do sistema atrás da trait `Fonte`), `driverprecision` (janela e linha de comando) e `dp-priv` (o único binário com privilégio). Vira `.deb` com `linux/pacote.sh`.
 - **Ferramentas:** GitHub Actions (5 workflows: CI, Integração em Windows real, Rust, Release e Release Linux), Ruff, mypy, Bandit, coverage, pip-audit, PyInstaller, `dpkg-deb`, polkit/`pkexec`.
 
 O desenho em detalhe, os fluxos e as dependências estão em [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 6. Decisões importantes
 
-As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.md). As seis que você não pode deixar de saber:
+As 24 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.md). As seis que você não pode deixar de saber:
 
 1. **Precisão acima de cobertura.** Na dúvida, `VERIFICAR` — nunca `ATUALIZAR`. Nada de driver genérico.
 2. **Reversível ou não se faz.** O valor original vai para o disco **antes** de qualquer alteração; uma operação por vez.
@@ -92,7 +94,7 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 8. **Release só pelo portão.** Não publique release à mão a partir de build sem CI.
 9. **Máquina do mantenedor é a máquina de trabalho dele.** Durante o desenvolvimento, não instale nem altere nada no sistema; teste em Windows no GitHub Actions; compile a janela do Linux contra um sysroot temporário ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-a-janela-não-compila-x11-xcb-wayland-fontconfig)).
 10. **Privacidade:** não anexe nem commite `ultimo_scan.json`, relatório HTML ou número de série de PC. Nenhum segredo no repositório.
-11. **Aparencia importa.** A interface do Linux deve manter a identidade visual da do Windows (paleta, menu lateral, tabela). Mudança visual é decisão do mantenedor.
+11. **Aparencia e jeito de usar importam.** A interface do Linux deve manter a identidade visual da do Windows (paleta, menu lateral, tabela) e, desde a 0.4.0, o mesmo modelo de uso: caixinha por linha, *Aplicar*/*Instalar*, botões sempre no mesmo lugar ([D-24](DECISIONS.md#d-24)). Mudança visual é decisão do mantenedor.
 12. **Idioma:** interface, mensagens e documentação em português do Brasil.
 
 ## 8. Implementações concluídas, incompletas e problemas conhecidos
@@ -100,14 +102,14 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 **Concluído e publicado**
 
 - Windows v1.6.1: drivers por peça com sete fontes, jogos, 30 ajustes de Otimização + 30 de Escritório com desfazer transacional, Saúde com reparos, interface própria, linha de comando, `.exe` publicado com CI + teste em Windows real. **[relatado — CHANGELOG]**
-- Linux v0.2.2: as quatro páginas lendo a máquina real; interface igual à do Windows; linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio; helper privilegiado com registro para desfazer, testado com executor falso. **[conferido — código, testes e empacotamento; não validado em uso com senha]**
+- Linux v0.4.0: as quatro páginas lendo a máquina real, no modelo do app do Windows (marcação por caixinha, *Instalar*/*Aplicar*, *Desfazer*, confirmação antes da senha); *Otimização* com os 8 ajustes ([D-24](DECISIONS.md#d-24)); linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio; helper privilegiado com registro para desfazer, testado com executor falso. **[conferido — código, testes, empacotamento e cliques na janela em X11; não validado em uso com senha]**
 
 **Incompleto (Linux)**
 
 - **Botões *Instalar* e *Desfazer* não foram validados com a senha de verdade** — o defeito da v0.2.1 foi corrigido na 0.2.2, mas ninguém ainda clicou e viu instalar. É a pendência mais importante.
-- **Na v0.3.0 (publicada em 11/12/2026) o Linux passou a ter reparos e otimizações que o app faz** **[conferido — código e testes; não validado em uso]**: um item de Saúde/Otimização traz uma `Acao` (`dp-core`), a janela mostra o botão do item selecionado, abre um diálogo de confirmação e só então chama o helper (`comando_privilegiado` em `dp-platform/src/linux/mod.rs`), que pede a senha. Saúde tem 17 verificações (entrou *Impressão* e *Arquivos temporários*) e Otimização 7 itens (*TRIM do SSD agora*, *Cache de pacotes (apt)*). A regra é a do Windows: item em OK não oferece reparo ([D-23](DECISIONS.md#d-23)). A linha de comando continua somente leitura.
-- **Nada disso foi testado com a senha de verdade**, nem a fila de impressão parada (linha do `lpstat` **[hipótese]**).
-- Continuam só medindo, por decisão do mantenedor: programas da sessão, perfil de energia, `~/.cache`, revisões de snap, relógio, `autoremove`.
+- **Na v0.4.0 (código de 11/12/2026; a release `linux-v0.4.0` sai pelo workflow depois do merge) a janela segue o modelo do Windows** **[conferido — código, testes e cliques reais em X11; não validado em uso com senha]** ([D-24](DECISIONS.md#d-24)): *Otimização* tem os 8 ajustes com caixinha, risco e estado atual (`Ajuste` em `dp-core`; leitura em `dp-platform/src/linux/otimizacao.rs`); *Aplicar N ajuste(s)* confirma e manda os ajustes do sistema num **lote só** ao helper (`comando_privilegiado_lote` → verbete `lote`), depois aplica os da sessão (`gsettings`, sem senha, valor de antes em `~/.config/driverprecision/ajustes.json`); *Desfazer* e *Desfazer tudo* também confirmam. *Drivers* e *Jogos* marcam e instalam; *Saúde* tem a área fixa *Reparos*. A janela está em `linux/crates/driverprecision/src/gui/` (`mod.rs` estado e desenho, `pedidos.rs` funções puras, `threads.rs` leitura e execução, `tabela.rs` pintura, `testes.rs` os 28 testes sem janela). A D-23 continua valendo para a lista fechada `Acao` e para "reparo só em item que não está OK".
+- **Causa dos botões difíceis de clicar na 0.3.0** **[conferido em 11/12/2026]**: rótulos selecionáveis dentro das linhas (ficam com o clique), realce pintado depois do texto, linha de botões que só existia com seleção e redesenho só quando o mouse se mexe. Regra para não voltar: dentro de linha, categoria e item do menu, nada de widget de texto — só `allocate_exact_size(.., Sense::click())` e pintor.
+- Continuam só medindo, por decisão do mantenedor: programas da sessão, `~/.cache`, revisões de snap, relógio, `autoremove` (perfil de energia passou a ter ajuste na 0.4.0, por pedido do mantenedor).
 - O helper aceita `remover`, mas a janela não tem botão para ele (só pelo *Desfazer*).
 
 **Incompleto (geral):** Windows em Rust (não começado); macOS (não começado).
@@ -122,7 +124,7 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), com o texto de notas e título em `release-linux.yml`.
 2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026**, em três PRs: (1) ações novas no helper (`swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, PR #16); (2) SMART real pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22), PR #17); (3) os itens com ação, o botão e o diálogo de confirmação na janela ([D-23](DECISIONS.md#d-23)). A `linux-v0.3.0` foi publicada em 11/12/2026 **[relatado — execução do workflow]**.
-3. **Validar o Linux 0.3.0 em uso** (o mantenedor só testa quando estiver tudo finalizado): menu lateral clicável, instalar com a senha, *Atualizar firmware*, *Desfazer* e os seis reparos/otimizações.
+3. **Validar o Linux 0.4.0 em uso** (o mantenedor só testa quando estiver tudo finalizado): instalar com a senha, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde; também abrir a janela no Wayland nativo (só foi clicada em X11).
 4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform` — `tests/test_integridade.py` é a especificação. O mantenedor pediu para **esperar o comando dele** antes de começar.
 5. macOS.
 
@@ -142,7 +144,8 @@ python -m unittest discover -s tests -v        # roda no Windows e no Linux (129
 
 ```
 cd linux
-cargo test                                     # 73 testes, sem precisar de display nem root
+cargo test                                     # 133 testes (105 com --no-default-features); precisa das libs da janela, não de display nem root
+cargo test -p driverprecision --features gui   # mais 28 testes da janela, sem abrir janela
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 cargo run --                                   # abre a janela
 cargo run -- saude | drivers | jogos | otimiza [--json]
@@ -150,7 +153,7 @@ cargo build --release --no-default-features -p driverprecision   # só a linha d
 ./pacote.sh                                    # monta o .deb (precisa de cargo build --release)
 ```
 
-Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/driverprecision/releases/latest) ou [Linux](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.2)) e confira o `SHA256SUMS.txt`.
+Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/driverprecision/releases/latest) ou [Linux](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.4.0)) e confira o `SHA256SUMS.txt`.
 
 ## 11. Arquivos importantes
 
@@ -161,7 +164,7 @@ Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/dr
 | `tests/test_integridade.py` | Os contratos de segurança/integridade. **É a especificação do Rust.** |
 | `tests/integracao_windows.py` | Integração em Windows real (roda no Actions). |
 | `linux/crates/dp-core`, `dp-platform` | Regras puras e leitura do sistema atrás da trait `Fonte`. |
-| `linux/crates/driverprecision/src/gui.rs` | A janela do Linux (1.055 linhas). Paleta igual à do Windows. |
+| `linux/crates/driverprecision/src/gui/` | A janela do Linux (pasta, desde a 0.4.0). Paleta igual à do Windows e o modelo de uso também ([D-24](DECISIONS.md#d-24)). Ação nova: entra em `pedidos.rs` e ganha teste em `testes.rs`. |
 | `linux/crates/dp-priv/src/main.rs` | O binário privilegiado. Roda como root: ação nova entra na lista fechada de `atender`, com teste usando o executor falso. |
 | `linux/pacote.sh`, `linux/pacote/` | Empacotamento do `.deb`, `.desktop` e política do polkit. |
 | `.github/workflows/*.yml` | CI, integração e releases. Os portões já deram muito problema: leia [TROUBLESHOOTING.md](TROUBLESHOOTING.md#release-não-sai-o-portão-negou) antes de mexer. |
