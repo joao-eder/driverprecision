@@ -21,13 +21,12 @@ permissions:
 
 # Actions fixadas por commit (a tag é móvel, o hash não). Mesmos hashes da Release principal.
 #   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+# O workspace do Cargo está na raiz do repositório (Cargo.toml, crates/); o .deb sai de linux/pacote.sh.
+# A versão publicada é a do pacote `driverprecision` (cada binário pode ter a sua), lida pelo nome.
 jobs:
   deb:
     name: Compila e publica o .deb
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: linux
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -39,7 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "driverprecision"))')
           tag="linux-v$versao"
           publicar=sim
           if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
@@ -92,7 +91,7 @@ jobs:
       - name: Montar o .deb
         if: steps.v.outputs.publicar == 'sim'
         run: |
-          ./pacote.sh
+          linux/pacote.sh
           dpkg-deb -I target/debian/*.deb
           sha256sum target/debian/*.deb | sed 's|target/debian/||' > target/debian/SHA256SUMS.txt
           cat target/debian/SHA256SUMS.txt
@@ -100,10 +99,10 @@ jobs:
       - name: Notas da versão
         if: steps.v.outputs.publicar == 'sim'
         run: |
-          versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          versao=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "driverprecision"))')
           # As mudanças desta versão vêm do CHANGELOG: as linhas marcadas com "(vX.Y.Z)" dela.
           # Se uma versão não tiver linha marcada, as notas dizem isso em vez de inventar conteúdo.
-          mudancas=$(grep -F -- "(v$versao)" ../CHANGELOG.md)
+          mudancas=$(grep -F -- "(v$versao)" CHANGELOG.md)
           if [ -z "$mudancas" ]; then
             mudancas="- Sem entradas no CHANGELOG para a versão $versao."
           fi

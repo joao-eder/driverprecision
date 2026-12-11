@@ -17,3 +17,6 @@ bandit.json
 __pycache__/
 *.pyc
 .venv/
+
+# Rust: saídas do cargo do workspace que está na raiz (Cargo.toml, crates/)
+/target/

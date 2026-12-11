@@ -236,7 +236,7 @@ mod testes {
 
     #[test]
     fn cada_acao_vira_um_verbete_que_o_helper_aceita() {
-        // os verbetes são os da lista fechada de `atender` em dp-priv (linux/crates/dp-priv)
+        // os verbetes são os da lista fechada de `atender` em dp-priv (crates/dp-priv)
         let casos = [
             (Acao::Swappiness(10), vec!["swappiness", "10"]),
             (Acao::Swappiness(0), vec!["swappiness", "0"]),

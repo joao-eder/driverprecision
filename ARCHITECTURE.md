@@ -14,7 +14,7 @@ O DriverPrecision existe hoje em **duas implementações no mesmo repositório**
 | | Windows | Linux |
 |---|---|---|
 | Linguagem | Python 3.10+ (só biblioteca padrão) + Tkinter/ttk | Rust (edition 2021, MSRV 1.85) + `egui`/`eframe` 0.38 |
-| Onde fica | raiz do repositório (`driverprecision*.py`) | pasta [`linux/`](linux/README.md) |
+| Onde fica | raiz do repositório (`driverprecision*.py`) | raiz do repositório: `Cargo.toml` e `crates/` (empacotamento e README em [`linux/`](linux/README.md)) |
 | Versão publicada | v1.6.1 (tag `v1.6.1`) | v0.4.0 (tag `linux-v0.4.0`) |
 | Tamanho [conferido em 11/12/2026] | 7 módulos, 6.647 linhas; 8 arquivos de teste, 2.967 linhas | 4 crates, 11 arquivos, 12.903 linhas |
 | Entrega | `DriverPrecision.exe` (PyInstaller) | `driverprecision_0.4.0-1_amd64.deb` |
@@ -92,7 +92,7 @@ Cada aba roda o trabalho longo em uma thread própria (`Aba.trabalhar`) e manda 
 
 ### 3.1 Crates [conferido]
 
-Workspace em `linux/Cargo.toml` (versão única `0.4.0`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`).
+Workspace em `Cargo.toml`, na raiz do repositório, com os crates em `crates/` (desde 11/12/2026; antes ficava em `linux/`) — versão única `0.4.0`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`. O empacotamento do `.deb` e as ferramentas do Linux continuam em `linux/`.
 
 | Crate | Arquivos | Responsabilidade | O que não faz |
 |---|---|---|---|
@@ -197,14 +197,14 @@ Limites de cada ação nova (v0.3.0): `swappiness` só aceita 0 a 100 e é **rec
 | `ci.yml` | CI | push em `main` e **todo pull request** | **Ubuntu 24.04**: `ruff format --check`, `ruff check`, `mypy` (como win32), Bandit, `pip-audit`, testes com cobertura (piso 40%). **Windows**: compila os 7 módulos e roda os testes no Python 3.10, 3.12 e 3.13; no 3.12 confere os hashes do `requirements-build.txt`. |
 | `integracao.yml` | Integração (Windows real) | push em `main` que toque em `driverprecision*.py`, `tests/**`, `assets/**`, `requirements-build.txt` ou nos workflows de integração/release; ou manual | Roda `tests/integracao_windows.py` em `windows-2022` e `windows-2025`: aplicar e desfazer cada ajuste, instalar componentes, consultar os catálogos, abrir a janela e o `.exe`. |
 | `release.yml` | Release | depois da Integração concluída em `main`; tag `v*.*.*`; ou manual | **Portão** (CI e Integração aprovados no commit ou em até 6 ancestrais, comparando `headSha` localmente, com 6 tentativas de 30 s) → testes → PyInstaller → `.exe`, `.zip` do código-fonte e `SHA256SUMS.txt` → cria a tag `vX.Y.Z` e a release. Pula se a release já existe. |
-| `rust.yml` | Rust (Linux) | push em `main` e PR que toquem em `linux/**` ou no próprio workflow; ou manual | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, build com e sem a janela, as 4 páginas no runner, recusa de injeção no helper, e o `.deb` montado e conferido. |
+| `rust.yml` | Rust (Linux) | push em `main` e PR que toquem em `crates/**`, `Cargo.toml`, `Cargo.lock`, `assets/**`, `linux/**` ou no próprio workflow; ou manual | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, build com e sem a janela, as 4 páginas no runner, recusa de injeção no helper, e o `.deb` montado e conferido. |
 | `release-linux.yml` | Release (Linux) | tag `linux-v*.*.*` ou manual | **Portão** (Rust aprovado no commit ou em ancestral) → `.deb` + `SHA256SUMS.txt` → release `linux-vX.Y.Z` se ainda não existir. |
 
 Consequências práticas desse desenho:
 
 - Um commit que só muda documentação **não** dispara `Integração` nem `Rust (Linux)` (filtro de caminho) — por isso os portões aceitam CI aprovado num ancestral.
 - `gh run list --commit SHA` devolve vazio neste repositório; os portões comparam o `headSha` localmente. Não "corrija" isso voltando a usar `--commit`.
-- Um PR que toque `linux/README.md` roda o CI do Rust (o caminho está em `linux/**`).
+- Um PR que toque `crates/**`, `Cargo.toml`, `Cargo.lock`, `assets/**` ou `linux/**` (inclusive `linux/README.md`) roda o CI do Rust (filtro de caminhos).
 - O `.exe` do Windows e o `.deb` do Linux só saem depois do CI verde correspondente; a release Linux é separada (`linux-vX.Y.Z`) porque as duas versões caminham em ritmo diferente.
 
 ## 5. Dependências [conferido nos arquivos de configuração]
@@ -214,7 +214,7 @@ Consequências práticas desse desenho:
 | Programa Windows | **Nenhuma** fora da biblioteca padrão (regra do projeto). |
 | Build do `.exe` | `pyinstaller==6.11.1`, `pillow==13.0.0` e as dependências condicionais do Windows (`pefile`, `pywin32-ctypes`…), todas com hash em `requirements-build.txt` (`pip install --require-hashes`). |
 | Qualidade (CI) | `ruff==0.14.14`, `mypy==2.4.1`, `bandit==1.9.4`, `coverage==7.18.0`, `pip-audit==2.10.1` (`requirements-dev.txt`). |
-| Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `serde`/`serde_json`, `libc`; `egui_system_font_provider 0.38` só em dev-dependency (os testes da janela usam as fontes do sistema, como o eframe). Versões exatas travadas em `linux/Cargo.lock`. |
+| Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `serde`/`serde_json`, `libc`; `egui_system_font_provider 0.38` só em dev-dependency (os testes da janela usam as fontes do sistema, como o eframe). Versões exatas travadas em `Cargo.lock`. |
 | Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`, `sysctl`, `gsettings` (ler e gravar os três ajustes da sessão, sem senha); opcionais: `fwupdmgr`, `ubuntu-drivers`, `pro`, `resolvectl` (limpar o cache DNS), `systemd-tmpfiles` (limpar temporários), `lpstat`/`cancel`/`cupsenable` (destravar impressão). |
 | Sistema (Linux, para compilar a janela) | `pkg-config`, `libx11-dev`, `libxcb1-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libfontconfig1-dev`. |
 | Sistema (Windows) | PowerShell, WMI, `powercfg`, `bcdedit`, `expand.exe`, `pnputil`, `msiexec`, Windows Update (API WUA). |
@@ -234,6 +234,6 @@ As decisões e as alternativas que ficaram para trás estão em [DECISIONS.md](D
 
 - `driverprecision.py` — funções de rede e de execução (`urlopen_seguro`, `_url_valida`, `_xml_seguro`, `_argv_seguro`, `_run`, `_exe_sistema`): qualquer mudança precisa de teste em `tests/test_integridade.py`.
 - `driverprecision_otimiza.py` — ordem *gravar backup → aplicar → conferir*: inverter essa ordem quebra a garantia de desfazer.
-- `linux/crates/dp-priv/src/main.rs` — roda como root; qualquer ação nova entra na lista fechada de `atender`, com validação de argumento, teste de recusa e teste do caminho feliz pelo `Executor` falso. A janela mostra só a **última linha de stderr** quando a ação falha: escreva o erro inteiro nela.
+- `crates/dp-priv/src/main.rs` — roda como root; qualquer ação nova entra na lista fechada de `atender`, com validação de argumento, teste de recusa e teste do caminho feliz pelo `Executor` falso. A janela mostra só a **última linha de stderr** quando a ação falha: escreva o erro inteiro nela.
 - `.github/workflows/release*.yml` — o portão é a barreira que impede publicar build sem CI; os PRs #9, #10 e #11 (08/12/2026) foram correções nele. Veja [TROUBLESHOOTING.md](TROUBLESHOOTING.md#release-não-sai-o-portão-negou).
 - `assets/` — `logo_88.png` é embutido no binário Linux (`include_bytes!`) e `logo*.png`/`logo.png` vão no `.deb`; `icone.ico` é o ícone do `.exe`.

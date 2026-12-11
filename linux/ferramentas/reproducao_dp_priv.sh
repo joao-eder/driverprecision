@@ -16,9 +16,9 @@
 # Os passos 5, 6 e 12 usam o apt-get REAL, mas em modo simulação (-s): um wrapper acrescenta o
 # -s, então o apt só calcula o que faria — não instala nem remove nada e não precisa de root.
 #
-# Uso: bash ferramentas/reproducao_dp_priv.sh [pasta linux/ do repositório] [pasta temporária]
+# Uso (na raiz do repositório): bash linux/ferramentas/reproducao_dp_priv.sh [raiz do repositório] [pasta temporária]
 set -u
-AQUI="$(cd "$(dirname "$0")/.." && pwd)"
+AQUI="$(cd "$(dirname "$0")/../.." && pwd)"
 L="${1:-$AQUI}"
 T="${2:-/tmp/driverprecision-priv-teste}"
 ORIG="$L/crates/dp-priv/src/main.rs"
