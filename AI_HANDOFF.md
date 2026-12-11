@@ -42,8 +42,8 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 | | Versão publicada | Situação |
 |---|---|---|
 | **Windows** (Python/Tkinter) | **v1.6.1** — release de 08/12/2026 (`DriverPrecision.exe`, `.zip` do código-fonte, `SHA256SUMS.txt`) | **Completa e em produção.** Correções de segurança e integridade da auditoria. Continua recebendo correções até o port para Rust. |
-| **Linux** (Rust/egui) | **linux-v0.4.0** — 11/12/2026 (`driverprecision_0.4.0-1_amd64.deb`; publicada pelo workflow logo depois do merge) | As quatro páginas no modelo do app do Windows: caixinha, *Instalar*/*Aplicar*, *Desfazer* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)); *Otimização* com os 8 ajustes. A janela foi refeita depois de o mantenedor testar a 0.3.0 (botões difíceis de clicar; *Otimização* que só verificava). **Nenhuma ação com senha já foi executada de verdade**: falta a validação em uso pelo mantenedor. |
-| **Windows em Rust** | — | Não começou. É a próxima fase, depois da validação do Linux. |
+| **Linux** (Rust/egui) | **linux-v0.4.0** — 11/12/2026 (`driverprecision_0.4.0-1_amd64.deb`; publicada pelo workflow logo depois do merge) | As quatro páginas no modelo do app do Windows: caixinha, *Instalar*/*Aplicar*, *Desfazer* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)); *Otimização* com os 8 ajustes. A janela foi refeita depois de o mantenedor testar a 0.3.0 (botões difíceis de clicar; *Otimização* que só verificava). Em 11/12/2026 o mantenedor testou a 0.4.0 e aprovou a janela **[relatado]**. **Nenhuma ação com senha foi relatada como executada de verdade**: falta a validação em uso pelo mantenedor. |
+| **Windows em Rust** | — | **Em andamento**: autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)), ainda sem código nessa data. As etapas estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos). |
 | **macOS** | — | Não começou. |
 
 Última verificação executada **[conferido, 11/12/2026, Ubuntu 24.04.5, ramo da 0.4.0]**: 133 testes do Rust passaram com a janela (105 sem ela: `dp-core` 9, `dp-platform` 53, `dp-priv` 43; e 28 da janela); `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela nova foi aberta em X11 e recebeu cliques de verdade (menu, marcação, confirmação e cancelamento, *Detalhes*). Os 129 testes do Python passaram em 10/12/2026 e o Python não mudou desde então. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
@@ -58,6 +58,7 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 6. **10/12/2026 — correção do helper privilegiado e linux-v0.2.2** (PR #14): verbos do `apt-get`, desfazer, registro antes de executar em todas as ações e data legível; caminho feliz testado com executor falso; texto de notas e título das releases Linux corrigido no workflow (o título da própria `linux-v0.2.2` saiu sem o número e foi corrigido à mão; o workflow, no PR #15).
 7. **11/12/2026 — linux-v0.3.0** (PR #16 a #19): ações novas no helper, SMART pelo udisks2 ([D-22](DECISIONS.md#d-22)), itens com ação e diálogo de confirmação ([D-23](DECISIONS.md#d-23)). O mantenedor testou e relatou botões difíceis de clicar e uma tela *Otimização* que só verificava.
 8. **11/12/2026 — linux-v0.4.0: a janela refeita no modelo do Windows** (PR #20; [D-24](DECISIONS.md#d-24)): caixinhas e barra de seleção, *Aplicar* em lote com uma senha, os 8 ajustes da Otimização, *Desfazer* por ajuste, área *Reparos* na Saúde, categorias sem colapso, botões sempre no lugar e redesenho a cada mudança de estado.
+9. **11/12/2026 — o mantenedor testou a 0.4.0 e autorizou o port do Windows para Rust** ([D-25](DECISIONS.md#d-25)): aprovou a janela ("nessa você acertou"), perguntou se é correto o Linux ter bem menos ajustes que o Windows (é: 8 contra 52 no catálogo do Windows — a maioria deles só existe no Windows) e pediu o port "perfeito", sem mexer na versão do Windows.
 
 O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
 
@@ -73,7 +74,7 @@ O desenho em detalhe, os fluxos e as dependências estão em [ARCHITECTURE.md](A
 
 ## 6. Decisões importantes
 
-As 24 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.md). As seis que você não pode deixar de saber:
+As 25 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.md). As seis que você não pode deixar de saber:
 
 1. **Precisão acima de cobertura.** Na dúvida, `VERIFICAR` — nunca `ATUALIZAR`. Nada de driver genérico.
 2. **Reversível ou não se faz.** O valor original vai para o disco **antes** de qualquer alteração; uma operação por vez.
@@ -101,7 +102,7 @@ As 24 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 
 **Concluído e publicado**
 
-- Windows v1.6.1: drivers por peça com sete fontes, jogos, 30 ajustes de Otimização + 30 de Escritório com desfazer transacional, Saúde com reparos, interface própria, linha de comando, `.exe` publicado com CI + teste em Windows real. **[relatado — CHANGELOG]**
+- Windows v1.6.1: drivers por peça com sete fontes, jogos, ajustes com desfazer transacional (**52 no catálogo: 34 na tela Otimização e 33 na Escritório, 16 nas duas, 1 fora das telas só para desfazer — conferido em 11/12/2026 executando o código; os documentos diziam 30 + 30**), Saúde com reparos, interface própria, linha de comando, `.exe` publicado com CI + teste em Windows real. **[relatado — CHANGELOG; contagem conferida]**
 - Linux v0.4.0: as quatro páginas lendo a máquina real, no modelo do app do Windows (marcação por caixinha, *Instalar*/*Aplicar*, *Desfazer*, confirmação antes da senha); *Otimização* com os 8 ajustes ([D-24](DECISIONS.md#d-24)); linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio; helper privilegiado com registro para desfazer, testado com executor falso. **[conferido — código, testes, empacotamento e cliques na janela em X11; não validado em uso com senha]**
 
 **Incompleto (Linux)**
@@ -112,7 +113,7 @@ As 24 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 - Continuam só medindo, por decisão do mantenedor: programas da sessão, `~/.cache`, revisões de snap, relógio, `autoremove` (perfil de energia passou a ter ajuste na 0.4.0, por pedido do mantenedor).
 - O helper aceita `remover`, mas a janela não tem botão para ele (só pelo *Desfazer*).
 
-**Incompleto (geral):** Windows em Rust (não começado); macOS (não começado).
+**Incompleto (geral):** Windows em Rust (em andamento desde 11/12/2026: autorizado pelo mantenedor, [D-25](DECISIONS.md#d-25), sem código nessa data; etapas em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos)); macOS (não começado).
 
 **Problema conhecido principal — helper privilegiado do Linux [conferido por reprodução em 10/12/2026; corrigido na v0.2.2, falta validar em uso]:** na v0.2.1, `driverprecision-priv` mandava para o `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusa; o *Desfazer* invertia a direção duas vezes; o registro não era zerado após desfazer; e `firmware`/`trim` executavam mesmo quando não conseguiam registrar. O CI não pegava porque não executa o `pkexec`. Na 0.2.2: o helper chama `install`/`remove`; o *Desfazer* reverte uma única vez e tira do registro o que desfez (a etapa que falha fica para a próxima tentativa); **sem registro, nenhuma ação executa**; ação que o próprio programa recusou sai do registro (não há o que desfazer); o registro traz data e hora legíveis. Como o CI continua sem `pkexec`, o caminho feliz é testado com um executor falso passado por parâmetro (13 testes em `linux/crates/dp-priv/src/main.rs`, que o `cargo test` do CI roda). Sintoma, causa, reprodução e correção em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
 
@@ -124,8 +125,8 @@ As 24 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), com o texto de notas e título em `release-linux.yml`.
 2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026**, em três PRs: (1) ações novas no helper (`swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, PR #16); (2) SMART real pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22), PR #17); (3) os itens com ação, o botão e o diálogo de confirmação na janela ([D-23](DECISIONS.md#d-23)). A `linux-v0.3.0` foi publicada em 11/12/2026 **[relatado — execução do workflow]**.
-3. **Validar o Linux 0.4.0 em uso** (o mantenedor só testa quando estiver tudo finalizado): instalar com a senha, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde; também abrir a janela no Wayland nativo (só foi clicada em X11).
-4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform` — `tests/test_integridade.py` é a especificação. O mantenedor pediu para **esperar o comando dele** antes de começar.
+3. **Validar o Linux 0.4.0 em uso** (o mantenedor só testa quando estiver tudo finalizado): ele testou a 0.4.0 e aprovou a janela em 11/12/2026 **[relatado]**; falta o relato das ações com senha — instalar com a senha, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde — e abrir a janela no Wayland nativo (só foi clicada em X11).
+4. **Port do Windows para Rust** (autorizado pelo mantenedor em 11/12/2026, [D-25](DECISIONS.md#d-25)): mesmo comportamento do app Python v1.6.1, reaproveitando `dp-core` e trocando a camada de plataforma — `tests/test_integridade.py` é a especificação. As oito etapas estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos). O Python v1.6.1 não é alterado nem retirado enquanto o port não for validado em uso.
 5. macOS.
 
 A lista viva de tarefas está em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).

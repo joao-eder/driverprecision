@@ -206,7 +206,7 @@ está tudo bem sem ter olhado.
    e desfazer os ajustes da Otimização, e os três reparos da Saúde.
 2. Fora de escopo por enquanto (não marcados pelo mantenedor): sincronização do relógio, `autoremove`,
    pacotes quebrados, reiniciar a rede, verificação de disco, `~/.cache` e versões antigas do snap.
-3. Port do Windows para Rust, reaproveitando `dp-core` e trocando só `dp-platform` — depois da
-   validação do Linux, quando o mantenedor mandar começar. Depois, macOS.
+3. Port do Windows para Rust — autorizado pelo mantenedor em 11/12/2026. O andamento e as etapas estão
+   em [PROJECT_STATUS.md](../PROJECT_STATUS.md#próximos-objetivos). Depois, macOS.
 
 O estado do projeto inteiro está em [PROJECT_STATUS.md](../PROJECT_STATUS.md).
