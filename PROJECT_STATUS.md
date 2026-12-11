@@ -10,19 +10,19 @@ Foto do DriverPrecision em **11/12/2026**, depois do teste do mantenedor com a `
 
 | Plataforma | Versão publicada | Estado |
 |---|---|---|
-| Windows (Python/Tkinter) | **v1.6.1** (08/12/2026) | Completa, em produção. Correções de segurança e integridade da auditoria. |
-| Linux (Rust/egui) | **linux-v0.4.0** (11/12/2026; PR #20, `.deb` publicado baixado e conferido sem instalar) | O mantenedor testou a 0.3.0 e relatou **botões difíceis de clicar** e uma tela *Otimização* que "só verifica". A 0.4.0 refez a janela no modelo do app do Windows: caixinha por linha, *Instalar*/*Aplicar*, *Desfazer*, os 8 ajustes da *Otimização* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)). **Nenhuma ação com senha ainda foi executada de verdade.** |
-| Windows (Rust) | — | Não começou. Próxima fase, quando o mantenedor mandar. |
+| Windows (Python/Tkinter) | **v1.6.1** (08/12/2026) | Completa, em produção. Correções de segurança e integridade da auditoria. **Não muda enquanto durar o port para Rust** ([D-25](DECISIONS.md#d-25)). |
+| Linux (Rust/egui) | **linux-v0.4.0** (11/12/2026; PR #20, `.deb` publicado baixado e conferido sem instalar) | O mantenedor testou a 0.3.0 e relatou **botões difíceis de clicar** e uma tela *Otimização* que "só verifica". A 0.4.0 refez a janela no modelo do app do Windows: caixinha por linha, *Instalar*/*Aplicar*, *Desfazer*, os 8 ajustes da *Otimização* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)). Em 11/12/2026 o mantenedor testou a 0.4.0 e aprovou a janela ("nessa você acertou") **[relatado]**, sem dizer o resultado de cada ação. **Nenhuma ação com senha ainda foi relatada como executada de verdade.** |
+| Windows (Rust) | — | **Em andamento.** Autorizado pelo mantenedor em 11/12/2026, depois do teste da 0.4.0 ([D-25](DECISIONS.md#d-25)). Nesta data ainda sem código: as etapas estão em *Próximos objetivos*. |
 | macOS | — | Não começou. |
 
-Em uma frase: o Windows está pronto e publicado; o Linux tem a janela refeita (0.4.0), testada sem janela e com cliques reais em X11, faltando a validação em uso pelo mantenedor — inclusive de tudo que pede senha; o port do Windows para Rust espera essa validação e o sinal do mantenedor.
+Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o port; o Linux tem a janela refeita (0.4.0), aprovada pelo mantenedor no teste, faltando a validação em uso de tudo que pede senha; o port do Windows para Rust foi autorizado e é a fase atual.
 
 ## O que está pronto
 
 **Windows v1.6.1** **[relatado — CHANGELOG]**
 
 - Drivers por Hardware ID com sete fontes (Lenovo, Dell, HP, NVIDIA, AMD, Windows Update, Catálogo da Microsoft), avaliação por tipo de peça, hash e assinatura conferidos, instalação sem shell.
-- Jogos (Visual C++, DirectX legado, .NET, XNA, OpenAL, WebView2…), 30 ajustes de Otimização e 30 de Escritório com desfazer transacional, Saúde do PC com reparos.
+- Jogos (Visual C++, DirectX legado, .NET, XNA, OpenAL, WebView2…), ajustes com desfazer transacional e Saúde do PC com reparos. **Quantos, conferidos em 11/12/2026 executando o código da v1.6.1 com `tests/winreg_falso.py`: 52 ajustes no catálogo — a tela *Otimização* mostra 34 e a *Escritório* 33; 16 aparecem nas duas telas e 1 (`restauracao`) fica fora das telas, mantido só para desfazer —, 23 componentes de Jogos (22 instaláveis) e 7 reparos na Saúde.** Os documentos diziam 30 + 30 (problema 13).
 - Janela própria (tema escuro, menu lateral) e linha de comando (`scan`, `auto`, `baixar`, `instalar`).
 
 **Linux v0.4.0** **[conferido — código, testes, montagem do `.deb` e cliques na janela em X11; não validado em uso com senha]**
@@ -52,11 +52,11 @@ Linux:
 - **Impressão travada não foi reproduzida**: a linha de fila parada do `lpstat` é **[hipótese]** (formato do fonte do CUPS 2.4.11); só a fila liberada foi lida numa impressora de verdade.
 - O tamanho do cache DNS não é medido (`resolvectl statistics` pede root): o reparo aparece quando o DNS não resolve e o `systemd-resolved` está ativo.
 - O helper aceita `remover`, mas a janela não tem botão para ele (só pelo *Desfazer*).
-- A tela *Escritório* do Windows (30 ajustes) não existe no Linux.
+- A tela *Escritório* do Windows (33 ajustes) não existe no Linux.
 
 Geral:
 
-- Port do Windows para Rust; macOS.
+- Port do Windows para Rust (em andamento — etapas em *Próximos objetivos*); macOS.
 - Validação em uso do Linux pelo mantenedor (a da 0.3.0 aconteceu e rendeu os problemas 10 e 11; a da 0.4.0 ainda não).
 
 ## Problemas conhecidos
@@ -77,6 +77,7 @@ Ordenados por gravidade. "Estado" diz se a correção já existe.
 | 7 | O `main` **não tem proteção de branch nem ruleset**: o fluxo "PR + CI verde" depende de disciplina, não é imposto pelo GitHub. **[conferido — configuração do repositório]** | Baixa | Recomendação: ativar proteção exigindo o CI. Decisão do mantenedor. |
 | 8 | Artefatos de build (`linux/target/`) entraram num commit e foram removidos do índice no PR #4, mas **os objetos continuam no histórico**. **[relatado — PR #3 e #4; presença no histórico conferida]** | Baixa | Reescrever histórico só com autorização do mantenedor. |
 | 12 | **Mudança sem compatibilidade na linha de comando:** `driverprecision otimiza --json` da 0.4.0 devolve `{"ajustes": [...8...], "informacoes": {...}}`; até a 0.3.0 devolvia `{"resultados": [...7...]}`. | Baixa (ninguém além do CI é conhecido por ler esse JSON) | Aceito: o CI já foi ajustado e o formato novo é o da tela. |
+| 13 | A documentação dizia que o Windows tem **30 ajustes de Otimização e 30 de Escritório**; o código da v1.6.1 tem **34 e 33** (52 no catálogo). Os documentos repetiam o número do CHANGELOG da v1.4.0, mas na própria v1.4.0 o código já tinha 33 + 33 (categoria *Tampa, botões e tela*); a v1.4.2 chegou a 34 + 34 e a v1.4.5 retirou a *Proteção do sistema* da tela *Escritório*. **[conferido em 11/12/2026, executando `do_perfil` no código das tags v1.1.0 (18 ajustes), v1.2.0 (30), v1.4.0, v1.4.2, v1.4.4 e v1.6.1]** | Baixa | **Corrigido em 11/12/2026** em `PROJECT_STATUS.md` e `AI_HANDOFF.md`. O `CHANGELOG.md` não muda: cada versão registra o que valia na época. |
 
 ## Testes executados
 
@@ -85,6 +86,7 @@ Tudo abaixo foi **executado em 11/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 | Verificação | Resultado |
 |---|---|
 | Python: `python3 -X utf8 -m unittest discover -s tests` | **129 testes, OK** (o Python não mudou em 11/12/2026) |
+| Tamanho do app do Windows, contado no código da v1.6.1 (`tests/winreg_falso.py`, `do_perfil`, `COMPONENTES`, `REPAROS`) | **52 ajustes no catálogo**: 34 na tela *Otimização* (31 recomendados) e 33 na *Escritório* (28 recomendados), 16 nas duas telas, 1 fora das telas (`restauracao`); por tipo: 34 de registro, 5 por PowerShell, 4 de plano de energia, 3 dos dois planos, 1 de plano, 1 de `bcdedit`, 1 de MSI, 1 de Nagle, 1 de hibernação, 1 de placa de rede. **23 componentes de Jogos** (22 instaláveis) e **7 reparos** na Saúde |
 | Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **105 testes, 0 falhas** (`dp-core` 9, `dp-platform` 53, `dp-priv` 43) |
 | Rust: `cargo test --workspace` com a janela (feature `gui`) | **133 testes, 0 falhas** (os 105 + 28 da janela, desenhada num `egui::Context` de teste, sem abrir janela) |
 | `cargo fmt --all --check` | sem diferença |
@@ -119,8 +121,16 @@ Na ordem combinada com o mantenedor **[relatado]**:
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14).
 2. ~~Fechar o que falta no Linux (0.3.0)~~ — **feito em 11/12/2026** (PR #16 a #19): SMART real, reparos da Saúde, ações novas no helper.
 3. ~~Refazer a janela no modelo do Windows (0.4.0), depois do teste do mantenedor com a 0.3.0.~~ **Código pronto em 11/12/2026** ([D-24](DECISIONS.md#d-24)).
-4. **Validar o Linux 0.4.0 em uso**: instalar um componente com a senha, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde; abrir a janela no Wayland nativo. O mantenedor só testa quando estiver tudo finalizado.
-5. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform`; `tests/test_integridade.py` é a especificação ([D-18](DECISIONS.md#d-18)). Começa quando o mantenedor mandar.
+4. **Validar o Linux 0.4.0 em uso**: o mantenedor testou a janela e aprovou (11/12/2026) **[relatado]**. Continuam sem relato as ações com senha — instalar um componente, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde — e a janela no Wayland nativo. O mantenedor só testa quando está tudo finalizado.
+5. **Port do Windows para Rust**, autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)): mesmo comportamento do app Python v1.6.1; `tests/test_integridade.py` é a especificação ([D-18](DECISIONS.md#d-18)). Em etapas, cada uma num pull request com CI verde (nenhuma começou em 11/12/2026):
+   1. Um workspace só, na raiz do repositório: `linux/crates/` passa a ser `crates/` (só mudança de caminho; o `.deb` do Linux continua montado por `linux/pacote.sh`) e o CI do Rust passa a rodar no Ubuntu e no Windows.
+   2. Base do Windows em `dp-platform`, atrás de traits (registro, comandos sem shell, arquivos atômicos, HTTPS restrito), com implementação falsa para os testes.
+   3. Regras dos drivers em `dp-core` (Hardware ID, versões, classificação, fontes Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo da Microsoft), com os testes de `test_core`, `test_nvidia` e `test_amd` reescritos.
+   4. Os 52 ajustes (catálogo e motor com backup transacional, bloqueio em PC de empresa, uma operação por vez), com os contratos de `test_integridade.py`, `test_otimiza_jogos.py` e `test_escritorio_saude.py` reescritos.
+   5. Jogos (23 componentes) e Saúde do PC (diagnóstico, avaliação e 7 reparos).
+   6. Download (hash e assinatura), instalação, relatório e a linha de comando `scan`, `auto`, `baixar` e `instalar`.
+   7. Janela: a da 0.4.0 do Linux vira biblioteca comum e passa a ter as cinco páginas do Windows.
+   8. Integração em Windows real no GitHub Actions (a `tests/integracao_windows.py` reescrita em Rust) e publicação do `.exe`.
 6. macOS.
 
-Recomendações que dependem de decisão do mantenedor: ativar a proteção do `main` (problema 7); corrigir o texto das releases já publicadas (problema 4); decidir se o badge de versão deve apontar só para releases do Windows (problema 6).
+Recomendações e decisões que dependem do mantenedor: ativar a proteção do `main` (problema 7); corrigir o texto das releases já publicadas (problema 4); decidir se o badge de versão deve apontar só para releases do Windows (problema 6); o **número da versão e o nome da release** do Windows em Rust (o Windows em Python usa `vX.Y.Z`; o Linux usa `linux-vX.Y.Z`, [D-15](DECISIONS.md#d-15)) e o que acontece com a versão em Python depois da validação em uso ([D-25](DECISIONS.md#d-25)).
