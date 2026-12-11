@@ -1,8 +1,8 @@
 # Estado do projeto
 
-Foto do DriverPrecision em **10/12/2026** (atualizada depois da correção do helper privilegiado do Linux), tirada do código, do histórico do Git, das execuções do GitHub Actions e de testes executados nessa data. Para quem vai continuar o trabalho, leia antes o [AI_HANDOFF.md](AI_HANDOFF.md).
+Foto do DriverPrecision em **11/12/2026**, depois do teste do mantenedor com a `linux-v0.3.0` e da refação da janela do Linux (0.4.0), tirada do código, do histórico do Git, das execuções do GitHub Actions e de testes executados nessa data. Para quem vai continuar o trabalho, leia antes o [AI_HANDOFF.md](AI_HANDOFF.md).
 
-- **[conferido]** = verificado em 10/12/2026 no código, num comando ou num arquivo exportado do GitHub.
+- **[conferido]** = verificado em 11/12/2026 (ou na data indicada) no código, num comando ou num arquivo exportado do GitHub.
 - **[relatado]** = vem do [CHANGELOG](CHANGELOG.md), de um pull request ou do mantenedor; não foi reexecutado nessa data.
 - **[hipótese]** = ainda não confirmado.
 
@@ -11,11 +11,11 @@ Foto do DriverPrecision em **10/12/2026** (atualizada depois da correção do he
 | Plataforma | Versão publicada | Estado |
 |---|---|---|
 | Windows (Python/Tkinter) | **v1.6.1** (08/12/2026) | Completa, em produção. Correções de segurança e integridade da auditoria. |
-| Linux (Rust/egui) | **linux-v0.3.0** (11/12/2026) | As quatro páginas funcionam **para leitura**. A 0.3.0 traz SMART de verdade (lido sem senha), reparos da Saúde (DNS, impressão, temporários, cache do apt) e Otimização que aplica (swappiness 10, TRIM agora, cache do apt), com confirmação antes da senha. **Nenhuma ação com senha ainda foi executada de verdade.** |
-| Windows (Rust) | — | Não começou. Próxima fase. |
+| Linux (Rust/egui) | **linux-v0.3.0** (11/12/2026); a **0.4.0** é o código deste documento e sai como `linux-v0.4.0` logo depois do merge | O mantenedor testou a 0.3.0 e relatou **botões difíceis de clicar** e uma tela *Otimização* que "só verifica". A 0.4.0 refez a janela no modelo do app do Windows: caixinha por linha, *Instalar*/*Aplicar*, *Desfazer*, os 8 ajustes da *Otimização* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)). **Nenhuma ação com senha ainda foi executada de verdade.** |
+| Windows (Rust) | — | Não começou. Próxima fase, quando o mantenedor mandar. |
 | macOS | — | Não começou. |
 
-Em uma frase: o Windows está pronto e publicado; o Linux está publicado com o defeito das ações com senha corrigido na 0.2.2, faltando a validação em uso; o port do Windows para Rust espera essa validação e o sinal do mantenedor.
+Em uma frase: o Windows está pronto e publicado; o Linux tem a janela refeita (0.4.0), testada sem janela e com cliques reais em X11, faltando a validação em uso pelo mantenedor — inclusive de tudo que pede senha; o port do Windows para Rust espera essa validação e o sinal do mantenedor.
 
 ## O que está pronto
 
@@ -25,42 +25,39 @@ Em uma frase: o Windows está pronto e publicado; o Linux está publicado com o 
 - Jogos (Visual C++, DirectX legado, .NET, XNA, OpenAL, WebView2…), 30 ajustes de Otimização e 30 de Escritório com desfazer transacional, Saúde do PC com reparos.
 - Janela própria (tema escuro, menu lateral) e linha de comando (`scan`, `auto`, `baixar`, `instalar`).
 
-**Linux v0.2.2** **[conferido — código, testes, empacotamento]**
+**Linux v0.4.0** **[conferido — código, testes, montagem do `.deb` e cliques na janela em X11; não validado em uso com senha]**
 
-- Janela com a identidade visual do Windows e as páginas Saúde do PC (15 verificações), Drivers e firmware, Jogos e Otimização.
-- Linha de comando `saude | drivers | jogos | otimiza [--json]`, `--version`.
-- Toda leitura passa pela trait `Fonte` e é testada com fonte falsa.
-- Helper privilegiado (`driverprecision-priv`): instalar, remover, firmware, TRIM e desfazer, sempre com registro antes de executar; o caminho feliz é testado com um executor falso.
-- 73 testes (5 + 36 + 32), sem precisar de display nem de root.
-
-**Linux v0.3.0** **[conferido — código, testes, linha de comando; não validado em uso]**
-
-- *Saúde do disco (SMART)* lido de verdade pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22)).
-- Helper: `swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, com registro e desfazer (o swappiness é o único com reverso).
-- Itens com ação (`Resultado.acao`): Saúde com 17 verificações (entrou *Impressão* e *Arquivos temporários*) e Otimização com 7 itens (entrou *TRIM do SSD agora* e *Cache de pacotes (apt)*). Na janela, o botão do item abre um diálogo de confirmação e só então o helper pede a senha ([D-23](DECISIONS.md#d-23)).
-- 83 testes sem a janela (7 + 44 + 32) e 85 com ela; a linha de comando continua somente leitura.
+- Janela no modelo do app do Windows ([D-24](DECISIONS.md#d-24)): abre em *Drivers*; caixinha por linha, barra **Marcar todos / Desmarcar todos**, botões sempre no mesmo lugar na base e um diálogo de confirmação antes de qualquer coisa que muda o sistema. Tamanho mínimo 960×690.
+- *Otimização* com os **8 ajustes** (swappiness 10, TRIM do SSD agora, TRIM automático toda semana, perfil de energia desempenho, tela nunca apagar, não suspender sozinho na tomada, mouse sem aceleração, limpar cache do apt), cada um com risco e o estado atual lido na máquina; **Aplicar N ajuste(s)** (uma senha só para os do sistema), **Desfazer** e **Desfazer tudo**.
+- *Drivers e firmware* e *Jogos* com *Instalar N driver(es)/componente(s)* e *Atualizar firmware*; *Saúde* com 17 verificações (SMART pelo udisks2, sem senha — [D-22](DECISIONS.md#d-22)) e a área fixa de **Reparos** (cache DNS, impressão travada, temporários).
+- Helper privilegiado (`driverprecision-priv`): lista fechada com `instalar`, `remover`, `firmware`, `trim`, `swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, `trim-semanal`, `perfil-desempenho`, `lote` e `desfazer [ACAO...]`, sempre com registro antes de executar; testado com executor falso e com a reprodução de programas falsos.
+- Linha de comando `saude | drivers | jogos | otimiza [--json]`, `--version` (somente leitura).
+- 133 testes com a janela (105 sem ela: 9 + 53 + 43; e 28 da janela), sem precisar de display nem de root.
 - `.deb` com os dois binários, atalho de menu, ícones e política do polkit.
 
-**Infraestrutura** **[conferido — workflows e execuções]**
+**Infraestrutura** **[conferido — workflows e execuções, até a 0.3.0]**
 
 - Cinco workflows: CI (qualidade + testes), Integração em Windows real, Rust (Linux), Release e Release (Linux).
-- 15 pull requests, todos mergeados por merge commit (o #14 é a correção do helper; o #15, o título da release Linux).
-- CI, Integração e Release com sucesso no commit publicado de cada plataforma (`47817a5` para a v1.6.1; `aecee81` para a linux-v0.2.1; `450ee74` para a linux-v0.2.2 **[conferido — execução do workflow de release]**).
+- 19 pull requests, todos mergeados por merge commit (o #19 é o último da 0.3.0).
+- CI, Integração e Release com sucesso no commit publicado de cada plataforma **[relatado — execuções do workflow]** (`47817a5` para a v1.6.1; `5717420` para a linux-v0.3.0).
 
 ## O que está incompleto
 
 Linux:
 
-- **Validação em uso de todas as ações com senha** — instalar, *Atualizar firmware*, *Desfazer* e os seis reparos/otimizações da 0.3.0: nenhuma foi executada de verdade (problema 9).
-- **Itens que continuam só medindo** (fora de escopo por decisão do mantenedor): programas que abrem com a sessão, perfil de energia, cache do usuário (`~/.cache`), revisões antigas de snap, sincronização do relógio.
+- **Validação em uso de todas as ações com senha** — instalar, *Atualizar firmware*, aplicar e desfazer os ajustes do sistema (*swappiness*, TRIM agora, TRIM semanal, perfil de energia, cache do apt) e os três reparos da Saúde: nenhuma foi executada de verdade (problema 9). Também não foram executados os `gsettings set` dos três ajustes da sessão (sem senha).
+- **A janela nova não foi aberta no Wayland nativo** nem com a tela acesa por uma pessoa: os cliques reais foram em X11 (XWayland), com o monitor apagado (problema 11).
+- **Itens que continuam só medindo** (fora de escopo por decisão do mantenedor): programas que abrem com a sessão, cache do usuário (`~/.cache`), revisões antigas de snap, sincronização do relógio, `autoremove`. Perfil de energia deixou de ser só leitura na 0.4.0 e virou ajuste.
+- **Os três ajustes da sessão são do GNOME** (`gsettings`): em outro ambiente de área de trabalho aparecem como "não se aplica".
 - **Impressão travada não foi reproduzida**: a linha de fila parada do `lpstat` é **[hipótese]** (formato do fonte do CUPS 2.4.11); só a fila liberada foi lida numa impressora de verdade.
 - O tamanho do cache DNS não é medido (`resolvectl statistics` pede root): o reparo aparece quando o DNS não resolve e o `systemd-resolved` está ativo.
 - O helper aceita `remover`, mas a janela não tem botão para ele (só pelo *Desfazer*).
+- A tela *Escritório* do Windows (30 ajustes) não existe no Linux.
 
 Geral:
 
 - Port do Windows para Rust; macOS.
-- Validação em uso do Linux pelo mantenedor (não registrada até esta data).
+- Validação em uso do Linux pelo mantenedor (a da 0.3.0 aconteceu e rendeu os problemas 10 e 11; a da 0.4.0 ainda não).
 
 ## Problemas conhecidos
 
@@ -68,64 +65,62 @@ Ordenados por gravidade. "Estado" diz se a correção já existe.
 
 | nº | Problema | Gravidade | Estado |
 |---|---|---|---|
-| 1 | **Linux 0.2.1: botões Instalar e Desfazer não funcionavam.** Na 0.2.1, o `driverprecision-priv` mandava ao `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusava com código 100; o *Desfazer* invertia a direção duas vezes e não zerava o registro; `firmware` e `trim` executavam mesmo quando não conseguiam registrar. Reproduzido em 10/12/2026 com ferramentas falsas e com o `apt-get` real em modo simulação. **[conferido]** | **Bloqueante** na 0.2.1 para a ação com senha | **Corrigido na 0.2.2.** Verificada por 13 testes de unidade com executor falso e pela reprodução com ferramentas falsas e com o `apt-get` real em simulação **[conferido]**; falta a validação em uso (problema 9). Detalhe: [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). |
-| 2 | A dica de swappiness dizia que "o app pode aplicar por você, pedindo a senha"; não existia essa ação. **[conferido — saída de `otimiza` e lista do helper, na 0.2.2]** | Média (promessa falsa) | **Corrigido na 0.3.0**: o botão *Aplicar swappiness 10* existe, com confirmação, registro e desfazer; o texto diz o que ele faz **[conferido — código e testes]**. Falta a validação em uso (problema 9). |
-| 3 | O CI do Linux **não cobria o caminho feliz** do helper privilegiado: testava só a recusa de injeção. É por isso que o problema 1 passou. **[conferido — `rust.yml`]** | Média (causa do nº 1) | **Corrigido na 0.2.2.** O `cargo test` do CI roda os 13 testes de unidade do helper, que executam o caminho feliz com um executor falso. O CI continua sem executar o `pkexec`. |
-| 4 | Texto das releases Linux desatualizado: as notas de `linux-v0.2.0` e `linux-v0.2.1` dizem "prévia … somente leitura"; o título da `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)"; as notas da v1.6.1 apontam para a `linux-v0.2.0`. **[conferido — texto das releases e do workflow]** | Baixa | **Corrigido no workflow da 0.2.2 em diante**: título e texto-modelo novos, e a seção "O que mudou nesta versão" sai das linhas `(vX.Y.Z)` do `CHANGELOG.md`. Na `linux-v0.2.2` as notas saíram certas, mas o título saiu sem o número; foi corrigido à mão e o workflow no PR #15. As releases 0.2.0 e 0.2.1 continuam com o texto antigo; editá-las é decisão do mantenedor. O `README.md` aponta para a 0.2.2. |
+| 10 | **Linux 0.3.0: botões difíceis de clicar na janela.** Relatado pelo mantenedor ao testar a 0.3.0. Causa **[conferido em 11/12/2026]**: rótulos selecionáveis dentro das linhas (ficam com o clique), realce pintado depois do texto, linha de botões que só existia com seleção (a tabela saltava) e redesenho só quando o mouse se mexe. | **Bloqueante** na 0.3.0 para usar o app | **Corrigido na 0.4.0**: janela refeita ([D-24](DECISIONS.md#d-24)); 28 testes da janela e cliques reais em X11 **[conferido]**. Falta a validação em uso (problema 9). Detalhe: [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v030-botões-difíceis-de-clicar-e-otimização-que-só-verifica). |
+| 11 | **Linux 0.3.0: a tela *Otimização* só verificava** — não tinha como marcar e aplicar como no app do Windows. Relatado pelo mantenedor. | **Bloqueante** na 0.3.0 (promessa falsa) | **Corrigido na 0.4.0**: 8 ajustes com caixinha, *Aplicar*, *Desfazer* e *Desfazer tudo* **[conferido — código e testes]**. Falta a validação em uso com a senha (problema 9). |
+| 9 | A validação em uso do Linux com a senha **ainda não aconteceu** — nem na 0.2.1, 0.2.2, 0.3.0, nem na 0.4.0. | Média (processo) | Pendente; depende do mantenedor, que só testa quando está tudo finalizado. A 0.4.0 é a versão para esse teste. |
+| 1 | **Linux 0.2.1: botões Instalar e Desfazer não funcionavam.** Na 0.2.1, o `driverprecision-priv` mandava ao `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusava com código 100; o *Desfazer* invertia a direção duas vezes e não zerava o registro; `firmware` e `trim` executavam mesmo quando não conseguiam registrar. Reproduzido em 10/12/2026 com ferramentas falsas e com o `apt-get` real em modo simulação. **[conferido]** | **Bloqueante** na 0.2.1 para a ação com senha | **Corrigido na 0.2.2.** Verificada por testes de unidade com executor falso e pela reprodução com ferramentas falsas e com o `apt-get` real em simulação **[conferido]**; falta a validação em uso (problema 9). Detalhe: [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam). |
+| 2 | A dica de swappiness dizia que "o app pode aplicar por você, pedindo a senha"; não existia essa ação. **[conferido — saída de `otimiza` e lista do helper, na 0.2.2]** | Média (promessa falsa) | **Corrigido na 0.3.0** (botão do item) e **refeito na 0.4.0** (linha *Swappiness 10* da tela *Otimização*, com *Aplicar* e *Desfazer*) **[conferido — código e testes]**. Falta a validação em uso (problema 9). |
+| 3 | O CI do Linux **não cobria o caminho feliz** do helper privilegiado: testava só a recusa de injeção. É por isso que o problema 1 passou. **[conferido — `rust.yml`]** | Média (causa do nº 1) | **Corrigido na 0.2.2.** O `cargo test` do CI roda os testes de unidade do helper, que executam o caminho feliz com um executor falso (43 na 0.4.0). O CI continua sem executar o `pkexec`. |
+| 4 | Texto das releases Linux desatualizado: as notas de `linux-v0.2.0` e `linux-v0.2.1` dizem "prévia … somente leitura"; o título da `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)"; as notas da v1.6.1 apontam para a `linux-v0.2.0`. **[conferido — texto das releases e do workflow]** | Baixa | **Corrigido no workflow da 0.2.2 em diante**: título e texto-modelo novos, e a seção "O que mudou nesta versão" sai das linhas `(vX.Y.Z)` do `CHANGELOG.md`. Na `linux-v0.2.2` o título saiu sem o número; foi corrigido à mão e no workflow (PR #15). As releases 0.2.0 e 0.2.1 continuam com o texto antigo; editá-las é decisão do mantenedor. O texto-modelo da 0.4.0 descreve os 8 ajustes. |
 | 5 | `linux/pacote/driverprecision.desktop` se descrevia como "somente leitura". **[conferido]** | Baixa | **Corrigido na 0.2.2**; a descrição nova está no `.deb` **[conferido]**. |
-| 6 | O badge de versão do `README` mostra a release mais recente do repositório, que hoje é a do Linux (`linux-v0.2.2`), numa página que fala principalmente do Windows. **[conferido — a última publicada até esta data foi a `linux-v0.2.1`; a 0.2.2 passa a ser]** | Baixa | Aceito por enquanto (decisão de releases Linux separadas: [D-15](DECISIONS.md#d-15)). |
+| 6 | O badge de versão do `README` mostra a release mais recente do repositório, que hoje é a do Linux, numa página que fala principalmente do Windows. **[conferido — decisões de release]** | Baixa | Aceito por enquanto (decisão de releases Linux separadas: [D-15](DECISIONS.md#d-15)). |
 | 7 | O `main` **não tem proteção de branch nem ruleset**: o fluxo "PR + CI verde" depende de disciplina, não é imposto pelo GitHub. **[conferido — configuração do repositório]** | Baixa | Recomendação: ativar proteção exigindo o CI. Decisão do mantenedor. |
 | 8 | Artefatos de build (`linux/target/`) entraram num commit e foram removidos do índice no PR #4, mas **os objetos continuam no histórico**. **[relatado — PR #3 e #4; presença no histórico conferida]** | Baixa | Reescrever histórico só com autorização do mantenedor. |
-| 9 | A validação em uso do Linux (menu clicável, instalar com senha, firmware, desfazer e, na 0.3.0, os seis reparos/otimizações) **ainda não aconteceu** — nem na 0.2.1, nem na 0.2.2. | Média (processo) | Pendente; depende do mantenedor. O nº 1 já foi corrigido, então a 0.2.2 já pode ser testada; a 0.3.0 será publicada para o teste de tudo de uma vez. |
-
-Corrigido nesta data (10/12/2026): a documentação que tinha ficado para trás — `README.md` (Download e Roadmap), `linux/README.md` ("somente leitura", título "v0.1", próximos passos já feitos) e o Roadmap de `docs/COMO-FUNCIONA.md`. Nessa parte nenhum código foi alterado; os únicos arquivos executáveis acrescentados são duas ferramentas de desenvolvimento em `linux/ferramentas/` (sysroot sem `apt install`, e a reprodução do problema 1).
-
-Corrigido também em 10/12/2026, na **v0.2.2**: os problemas 1, 3 e 5, e o problema 4 no workflow de release. O que mudou: o helper privilegiado (`linux/crates/dp-priv/src/main.rs`), a dependência `libc` nele (data e hora do registro), a versão em `linux/Cargo.toml`, o `linux/pacote/driverprecision.desktop`, o texto de notas e título em `.github/workflows/release-linux.yml` e um passo a mais no `linux/ferramentas/reproducao_dp_priv.sh`. A janela (`gui.rs`) não mudou.
+| 12 | **Mudança sem compatibilidade na linha de comando:** `driverprecision otimiza --json` da 0.4.0 devolve `{"ajustes": [...8...], "informacoes": {...}}`; até a 0.3.0 devolvia `{"resultados": [...7...]}`. | Baixa (ninguém além do CI é conhecido por ler esse JSON) | Aceito: o CI já foi ajustado e o formato novo é o da tela. |
 
 ## Testes executados
 
-Tudo abaixo foi **executado em 10/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0-44-generic, Python 3.12.3, cargo 1.100.1. As linhas de Rust, do helper e do `.deb` são da 0.2.2; as demais são da auditoria da manhã, sobre o `main` `2572c3c` (código de Python e da release 0.2.1, que não mudaram). **[conferido]**
+Tudo abaixo foi **executado em 11/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0-44-generic, Python 3.12.3, cargo 1.100.1, no ramo `linux-04-janela` (código da 0.4.0). **[conferido]**
 
 | Verificação | Resultado |
 |---|---|
-| Python: `python3 -X utf8 -m unittest discover -s tests` | **129 testes, OK** — test_core 39, test_integridade 38, test_escritorio_saude 19, test_otimiza_jogos 18, test_nvidia 9, test_amd 6 |
-| Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **83 testes, 0 falhas** (7 + 44 + 32) — conferido em 11/12/2026 no ramo `linux-03-janela` (0.3.0); na 0.2.2 eram 49 |
-| Rust: `cargo test --workspace` com a janela (feature `gui`) | **85 testes, 0 falhas** (os 83 + 2 da janela: o diálogo de confirmação e cada ação com verbete no helper) — conferido em 11/12/2026 no ramo `linux-03-janela`, com o sysroot de `sysroot_gui_linux.sh`; na 0.2.2 eram 49 |
-| Helper `dp-priv`: testes de unidade com executor falso | **32 testes, OK [conferido em 11/12/2026, ramo `linux-03-priv-acoes`]** — os 13 de antes e, novos: as três limpezas (programa certo, registro, sem reverso, recusa passa o código e sai do registro), corte das ações sem reverso no registro, impressão (leitura da saída do `lpstat`, linhas fora do formato e nomes perigosos ignorados, cancela só o preso e religa só a parada, sem fila parada nada faz, CUPS fora do ar recusa, `cancel` que falha não impede de religar), swappiness (grava, aplica e o desfazer devolve; ordem no desfazer; `sysctl` recusado deixa tudo como estava; arquivo alheio sem registro recusado; sem ler o valor atual recusa; valor inválido recusa) |
-| `cargo fmt --check` | sem diferença |
-| `cargo clippy --all-targets -- -D warnings` | sem aviso |
-| Janela do Linux (binário da 0.2.2, em Wayland) | rodou até o tempo limite de 9 s sem erro na saída; `--version` responde `DriverPrecision 0.2.2`. `gui.rs` não mudou desde a 0.2.1 |
-| `driverprecision saude --json` / `otimiza --json` (0.3.0) | **17 e 7 resultados [conferido em 11/12/2026, ramo `linux-03-janela`]**; nesta máquina o `acao` aparece em `cache` (Saúde), `swappiness`, `trim_agora` e `cache_apt` (Otimização); impressão com as duas filas liberadas, temporários com 442 MB e limpeza diária ativa. Leitura apenas |
-| Janela do Linux (binário da 0.3.0, com o botão de ação e o diálogo de confirmação) | rodou até o tempo limite de 9 s sem erro na saída **[conferido em 11/12/2026, ramo `linux-03-janela`]**; nenhum botão foi clicado (os cliques com senha não foram testados) |
-| `driverprecision otimiza` | roda e mostra os 7 itens (na 0.2.2 eram 5) |
-| `linux/ferramentas/sysroot_gui_linux.sh` | sem argumentos: terminou com código 0, sysroot de 286 MB em `/tmp`, e com ele o build da janela passou e a janela abriu |
-| `linux/ferramentas/reproducao_dp_priv.sh` | **no ramo da 0.3.0 (helper), `CONFERÊNCIA OK`: os 42 itens do passo 13 batem com o esperado [conferido em 11/12/2026, Ubuntu 24.04.5]** — inclui os passos novos 7 (limpezas), 8 (impressão) e 9 (swappiness) com programas falsos e arquivos temporários. Na 0.2.2, `CONFERÊNCIA OK`: os 16 itens do passo 10 batem com o esperado**, inclusive com o `apt-get` real em modo simulação (pacote inexistente recusado com registro vazio; remover `curl` aceito; data `2026-12-10T11:35:21-03:00`; instalar de volta aceito; registro `[]`). Na 0.2.1 a saída era a da auditoria (defeitos reproduzidos) |
-| Conteúdo do `.deb` 0.2.1 da release | dois binários, `.desktop`, ícones, política do polkit, dependências declaradas |
-| `linux/pacote.sh` com a 0.2.2 (montagem local, sem instalar) | `driverprecision_0.2.2-1_amd64.deb`, `Version: 0.2.2-1`; mesmos arquivos e dependências declaradas; o `.desktop` dentro do pacote tem a descrição nova |
-| Helper `dp-priv` 0.2.1 com ferramentas falsas | **defeitos do problema 1 reproduzidos** na auditoria (ver [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam)); ausentes na 0.2.2 |
-| CI / Integração / Release no commit publicado | sucesso registrado para `47817a5` (v1.6.1), `aecee81` (linux-v0.2.1) e `450ee74` (linux-v0.2.2); o `.deb` publicado foi baixado, o `SHA256SUMS.txt` confere, e os binários extraídos dele respondem `DriverPrecision 0.2.2`, recusam `instalar 'pkg;rm'` e devolvem os 15 resultados de `saude --json` |
+| Python: `python3 -X utf8 -m unittest discover -s tests` | **129 testes, OK** (o Python não mudou em 11/12/2026) |
+| Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **105 testes, 0 falhas** (`dp-core` 9, `dp-platform` 53, `dp-priv` 43) |
+| Rust: `cargo test --workspace` com a janela (feature `gui`) | **133 testes, 0 falhas** (os 105 + 28 da janela, desenhada num `egui::Context` de teste, sem abrir janela) |
+| `cargo fmt --all --check` | sem diferença |
+| `cargo clippy --workspace --all-targets -- -D warnings` | sem aviso, com e sem a feature `gui` |
+| `cargo build -p driverprecision --no-default-features` | compila (só a linha de comando) |
+| Helper `dp-priv`: testes de unidade com executor falso | **43 testes, OK** — os 32 de antes e, novos: TRIM semanal (desligado → liga, registra e o desfazer desliga; já ligado nada faz; parado só inicia; recusado ou sem o agendador não fica no registro), perfil de energia (guarda o anterior, o desfazer devolve; o primeiro anterior é o que vale; etapa que falha continua no registro; perfil desconhecido recusa), `lote` (roda na ordem, uma falha não para as outras; mal formado não roda nada), `desfazer` filtrado (só o pedido, na ordem inversa; etapa que falha mantém a própria e as outras; ação sem reverso recusada) |
+| `linux/ferramentas/reproducao_dp_priv.sh` | **`CONFERÊNCIA OK`: os 78 itens do passo 13 batem com o esperado** — os 42 da 0.3.0 e os passos novos 9g a 9p (TRIM semanal, perfil de energia, lote e desfazer só do pedido) com `systemctl` e `powerprofilesctl` falsos; inclui os passos com o `apt-get` real em modo simulação |
+| Janela do Linux (binário da 0.4.0, aberta em X11/XWayland) | **cliques de verdade (XTest), conferidos pelo log do binário**: menu das 4 páginas; *Marcar todos* (8) / *Desmarcar todos* (0) / *Marcar recomendados* (2); clique na linha desmarca e seleciona; *Desfazer*, *Desfazer tudo*, *Aplicar* e o reparo de DNS abrem a confirmação com as etapas certas; *Cancelar* fecha sem fazer nada; *Detalhes* abre e fecha; *Verificar de novo* relê; *Atualizar firmware* desabilitado sem firmware pendente. **Nenhum *Continuar* foi clicado.** O monitor estava apagado (DPMS off) |
+| Testes da janela sem abrir janela (`cargo test --features gui -p driverprecision`) | **28 testes, OK** — menu, caixinhas, barra de seleção, botões da base, diálogo de confirmação (só *Continuar* executa; senha cancelada ou recusada não tenta o resto), área de Reparos, janela *Detalhes*, as oito linhas cabendo na janela mínima 960×690 |
+| `driverprecision saude --json` / `otimiza --json` (0.4.0) | **17 resultados e 8 ajustes + 3 informações**; nesta máquina: swappiness 60 (○ Padrão), TRIM agora ● (último há 4 dias), TRIM semanal ●, perfil ● (desempenho), os três da sessão ●, cache do apt 132 MB (○ Padrão); 1 atenção em Saúde (erros do boot, `iwlwifi`). Leitura apenas |
+| `linux/pacote.sh` com a 0.4.0 (montagem local, sem instalar) | `driverprecision_0.4.0-1_amd64.deb`, `Version: 0.4.0-1`; dois binários, `.desktop`, ícones e a política do polkit; depende de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1`, `polkitd` e `procps` |
 
-**Não executado em 10/12/2026** (não contar como validado):
+**Não executado em 11/12/2026** (não contar como validado):
 
-- `ruff`, `mypy`, `bandit`, `pip-audit` e cobertura — não estão instalados na máquina do teste; só rodaram no CI (último sucesso: no `aecee81`).
+- `ruff`, `mypy`, `bandit`, `pip-audit` e cobertura — não estão instalados na máquina do teste; só rodaram no CI.
 - Integração em Windows real (`tests/integracao_windows.py`), `scan` e a janela do Windows — só existem no GitHub Actions.
-- Qualquer ação com senha no Linux: instalar, *Atualizar firmware*, *Desfazer*. O `.deb` não foi instalado — nem o da 0.2.1, nem o da 0.2.2. A janela chamando o helper por `pkexec` nunca foi observada em execução.
-- Instalar o `.deb` da 0.2.2 numa máquina; só a montagem local foi conferida.
+- **Qualquer ação com senha no Linux:** instalar, *Atualizar firmware*, *Aplicar* e *Desfazer* dos ajustes do sistema (swappiness, TRIM agora, TRIM semanal, perfil de energia, cache do apt) e os três reparos da Saúde. Também os `gsettings set` dos ajustes da sessão e `fwupdmgr update`.
+- A janela nova no Wayland nativo, e com a tela acesa sendo usada por uma pessoa.
+- Instalar o `.deb` da 0.4.0 numa máquina (o da 0.3.0 está instalado na do mantenedor); só a montagem local foi conferida.
+- O CI do ramo da 0.4.0 (roda ao abrir o pull request).
 
 ## Repositório
 
-- A correção do helper entrou no `main` em `450ee74` (PR #14); é esse commit que a tag `linux-v0.2.2` aponta **[conferido]**. 19 tags (`v1.0.0`…`v1.6.1`, `linux-v0.2.0`, `linux-v0.2.1`, `linux-v0.2.2`); 15 pull requests, todos mergeados. **[conferido]**
-- Branches remotas: 14, entre elas a `linux` (versão antiga em Python/Tkinter, não mesclada — [D-09](DECISIONS.md#d-09)). **[conferido]**
+- O último commit no `main` é o do PR #19 (`5717420`), que é onde a tag `linux-v0.3.0` aponta **[conferido]**. 20 tags (`v1.0.0`…`v1.6.1`, `linux-v0.2.0`…`linux-v0.3.0`); 19 pull requests, todos mergeados; a 0.4.0 entra pelo próximo. **[conferido]**
+- Branches remotas: 20, entre elas a `linux` (versão antiga em Python/Tkinter, não mesclada — [D-09](DECISIONS.md#d-09)). **[conferido]**
 - Sem stash, submódulo ou worktree em uso. **[conferido]**
 
 ## Próximos objetivos
 
 Na ordem combinada com o mantenedor **[relatado]**:
 
-1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), junto com o texto de notas e título em `release-linux.yml` (problema 4) e o `.desktop` (problema 5).
-2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026** (PR #16, #17 e o da janela): Otimização que aplica (swappiness 10, TRIM agora, cache do apt), Reparos da Saúde (cache DNS, impressão travada, temporários, cache do apt) e SMART real (pelo udisks2). A `linux-v0.3.0` foi publicada em 11/12/2026.
-3. **Validar o Linux 0.3.0 em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer* e os seis reparos/otimizações com o diálogo de confirmação. O mantenedor só testa quando estiver tudo finalizado.
-4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform`; `tests/test_integridade.py` é a especificação ([D-18](DECISIONS.md#d-18)). Começa quando o mantenedor mandar.
-5. macOS.
+1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14).
+2. ~~Fechar o que falta no Linux (0.3.0)~~ — **feito em 11/12/2026** (PR #16 a #19): SMART real, reparos da Saúde, ações novas no helper.
+3. ~~Refazer a janela no modelo do Windows (0.4.0), depois do teste do mantenedor com a 0.3.0.~~ **Código pronto em 11/12/2026** ([D-24](DECISIONS.md#d-24)).
+4. **Validar o Linux 0.4.0 em uso**: instalar um componente com a senha, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde; abrir a janela no Wayland nativo. O mantenedor só testa quando estiver tudo finalizado.
+5. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform`; `tests/test_integridade.py` é a especificação ([D-18](DECISIONS.md#d-18)). Começa quando o mantenedor mandar.
+6. macOS.
 
-Recomendações que dependem de decisão do mantenedor: ativar a proteção do `main` (problema 7); corrigir o texto das releases já publicadas; decidir se o badge de versão deve apontar só para releases do Windows.
+Recomendações que dependem de decisão do mantenedor: ativar a proteção do `main` (problema 7); corrigir o texto das releases já publicadas (problema 4); decidir se o badge de versão deve apontar só para releases do Windows (problema 6).

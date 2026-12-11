@@ -1343,11 +1343,32 @@ struct FwupdDispositivo {
     #[serde(default, rename = "Name")]
     nome: Option<String>,
     #[serde(default, rename = "Updates")]
-    atualizacoes: Vec<serde_json::Value>,
+    atualizacoes: Vec<FwupdAtualizacao>,
+    #[serde(default, rename = "Version")]
+    version: Option<String>,
 }
 
-/// De `fwupdmgr get-updates --json`: (dispositivo, nº de atualizações), só os que têm atualização.
-pub fn atualizacoes_firmware(json: &str) -> Option<Vec<(String, usize)>> {
+#[derive(serde::Deserialize)]
+struct FwupdAtualizacao {
+    #[serde(default, rename = "Version")]
+    version: Option<String>,
+}
+
+/// De `fwupdmgr get-devices --json`: o nome de cada dispositivo e a versão de firmware que está
+/// instalada nele agora (fica em branco quando o fwupd não informa).
+pub fn versoes_firmware(json: &str) -> HashMap<String, String> {
+    let Ok(doc) = serde_json::from_str::<FwupdAtualizacoes>(json) else {
+        return HashMap::new();
+    };
+    doc.dispositivos
+        .into_iter()
+        .filter_map(|d| Some((d.nome?, d.version?)))
+        .collect()
+}
+
+/// De `fwupdmgr get-updates --json`: (dispositivo, nº de atualizações, versão nova), só os que têm
+/// atualização. A versão nova só aparece quando o fwupd informa uma para a primeira atualização.
+pub fn atualizacoes_firmware_detalhes(json: &str) -> Option<Vec<(String, usize, Option<String>)>> {
     let doc: FwupdAtualizacoes = serde_json::from_str(json).ok()?;
     Some(
         doc.dispositivos
@@ -1357,8 +1378,33 @@ pub fn atualizacoes_firmware(json: &str) -> Option<Vec<(String, usize)>> {
                 (
                     d.nome.unwrap_or_else(|| "dispositivo".to_string()),
                     d.atualizacoes.len(),
+                    d.atualizacoes.into_iter().next().and_then(|u| u.version),
                 )
             })
+            .collect(),
+    )
+}
+
+/// Versão de um pacote instalado, de `dpkg-query -W -f='${db:Status-Status}\t${Version}'`
+/// (linha "installed\t1.2.3" ou "not-installed\t"). `None` se não deu para ler.
+pub fn pacote_instalado_e_versao(s: &Saida) -> Option<(bool, String)> {
+    if s.expirou {
+        return None;
+    }
+    let (estado, versao) = s
+        .saida
+        .trim()
+        .split_once('\t')
+        .unwrap_or((s.saida.trim(), ""));
+    Some((estado.trim() == "installed", versao.trim().to_string()))
+}
+
+/// De `fwupdmgr get-updates --json`: (dispositivo, nº de atualizações), só os que têm atualização.
+pub fn atualizacoes_firmware(json: &str) -> Option<Vec<(String, usize)>> {
+    Some(
+        atualizacoes_firmware_detalhes(json)?
+            .into_iter()
+            .map(|(dispositivo, quantidade, _)| (dispositivo, quantidade))
             .collect(),
     )
 }
@@ -1571,36 +1617,44 @@ pub struct ComponenteJogo {
     pub pacotes: &'static [&'static str],
     /// Sem ele os jogos (nativos e Proton) não rodam.
     pub essencial: bool,
+    /// O que ele faz, mostrado quando a linha é selecionada.
+    pub desc: &'static str,
 }
 
 pub const COMPONENTES_JOGOS: &[ComponenteJogo] = &[
     ComponenteJogo {
         nome: "Vulkan",
+        desc: "A camada gráfica que os jogos nativos do Linux e o Proton da Steam usam. Sem ela, a maioria dos jogos não abre.",
         pacotes: &["libvulkan1"],
         essencial: true,
     },
     ComponenteJogo {
         nome: "Vulkan 32 bits (Steam)",
+        desc: "O mesmo Vulkan, na versão de 32 bits, que o Steam e alguns jogos mais antigos ainda chamam.",
         pacotes: &["libvulkan1:i386"],
         essencial: false,
     },
     ComponenteJogo {
         nome: "GameMode",
+        desc: "Quando um jogo abre, o GameMode pede ao sistema para dar prioridade a ele (menos trabalho em segundo plano). Ligue com `gamemoderun jogo`.",
         pacotes: &["gamemode"],
         essencial: false,
     },
     ComponenteJogo {
         nome: "MangoHud",
+        desc: "Um painel por cima do jogo com FPS, temperatura e uso da placa de vídeo. Ligue com `mangohud jogo`.",
         pacotes: &["mangohud"],
         essencial: false,
     },
     ComponenteJogo {
         nome: "GameScope",
+        desc: "Roda o jogo numa sessão própria em tela cheia, como no Steam Deck; ajuda em jogos que não alternam bem a tela.",
         pacotes: &["gamescope"],
         essencial: false,
     },
     ComponenteJogo {
         nome: "Wine",
+        desc: "Roda programas e jogos feitos para Windows no Linux, sem instalar o Windows.",
         pacotes: &[
             "wine",
             "wine64",
@@ -1613,6 +1667,7 @@ pub const COMPONENTES_JOGOS: &[ComponenteJogo] = &[
     },
     ComponenteJogo {
         nome: "Steam",
+        desc: "A loja e o launcher da Steam, com o Proton para abrir jogos de Windows.",
         pacotes: &["steam-installer", "steam", "steam-launcher"],
         essencial: false,
     },
@@ -2476,6 +2531,54 @@ pub mod testes {
             linux(FonteFalsa::default()).rodar("drivers").nivel,
             Nivel::Inaplicavel
         );
+    }
+
+    #[test]
+    fn firmware_mostra_as_versoes_e_o_pacote_a_versao_instalada() {
+        let dispositivos = r#"{"Devices":[
+            {"Name":"System Firmware","Version":"0.1.30"},
+            {"Name":"UEFI dbx"},
+            {"Name":"TPM","Version":"7.63"}]}"#;
+        let versoes = versoes_firmware(dispositivos);
+        assert_eq!(versoes["System Firmware"], "0.1.30");
+        assert_eq!(versoes.get("UEFI dbx"), None, "sem versão não entra");
+        assert!(versoes_firmware("não é json").is_empty());
+        let atualizacoes = r#"{"Devices": [
+            {"Name": "System Firmware", "Updates": [{"Version": "0.1.31"}]},
+            {"Name": "TPM", "Updates": [{"Version": "7"}, {"Version": "8"}]},
+            {"Name": "UEFI dbx", "Updates": [{"Nome": "sem versão"}]}
+        ]}"#;
+        assert_eq!(
+            atualizacoes_firmware_detalhes(atualizacoes),
+            Some(vec![
+                ("System Firmware".into(), 1, Some("0.1.31".into())),
+                ("TPM".into(), 2, Some("7".into())),
+                ("UEFI dbx".into(), 1, None),
+            ])
+        );
+        assert_eq!(
+            versoes_firmware(dispositivos).get("System Firmware"),
+            Some(&"0.1.30".to_string())
+        );
+        assert_eq!(atualizacoes_firmware_detalhes("x"), None);
+        assert_eq!(
+            pacote_instalado_e_versao(&Saida::ok("installed\t580.82.09\n")),
+            Some((true, "580.82.09".to_string()))
+        );
+        assert_eq!(
+            pacote_instalado_e_versao(&Saida::ok("not-installed\t")),
+            Some((false, String::new()))
+        );
+        assert_eq!(
+            pacote_instalado_e_versao(&Saida {
+                expirou: true,
+                ..Saida::ok("installed\t1")
+            }),
+            None
+        );
+        for c in COMPONENTES_JOGOS {
+            assert!(c.desc.len() > 40, "{}", c.nome);
+        }
     }
 
     #[test]

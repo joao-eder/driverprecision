@@ -16,6 +16,10 @@ default = ["gui"]
 # a janela precisa das libs de desenvolvimento do X11/Wayland; `--no-default-features` compila só o CLI
 gui = ["dep:eframe", "dep:image"]
 
+[dev-dependencies]
+# o mesmo fornecedor de fontes do sistema que o eframe liga na janela de verdade (teste de glifos)
+egui_system_font_provider = "0.38"
+
 [dependencies]
 dp-core = { workspace = true }
 dp-platform = { workspace = true }

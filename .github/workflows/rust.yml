@@ -48,7 +48,8 @@ jobs:
           ./target/release/driverprecision otimiza
           ./target/release/driverprecision drivers --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 2'
           ./target/release/driverprecision jogos --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 1'
-          ./target/release/driverprecision otimiza --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 7'
+          # Desde a 0.4.0 a Otimização é uma página de ajustes (8) mais as informações de leitura.
+          ./target/release/driverprecision otimiza --json | python3 -c 'import json,sys; p=json.load(sys.stdin); assert len(p["ajustes"]) == 8, p; assert len(p["informacoes"]["resultados"]) == 3, p'
       - name: Ações do helper são validadas sem executar nada (pkexec não roda no CI)
         run: |
           ./target/release/driverprecision-priv ajuda | head -n 1

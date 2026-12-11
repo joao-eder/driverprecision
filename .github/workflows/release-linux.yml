@@ -110,9 +110,11 @@ jobs:
           cat > notas.md <<NOTAS
           ## DriverPrecision para Linux — versão $versao
 
-          Reescrita em Rust com a mesma identidade visual do app do Windows, com as quatro páginas: **Saúde do PC, Drivers e firmware, Jogos e Otimização**.
+          Reescrita em Rust com a mesma identidade visual e o mesmo jeito de usar do app do Windows — marque com a caixinha e clique em **Instalar** ou **Aplicar** —, com as quatro páginas: **Saúde do PC, Drivers e firmware, Jogos e Otimização**.
 
-          A verificação é livre. O que altera o sistema — instalar um componente, atualizar o firmware, um reparo da Saúde ou uma otimização — pede a sua senha e fica registrado; os reparos e as otimizações só rodam depois de você confirmar o que será feito.
+          A verificação é livre. O que altera o sistema — instalar um componente, atualizar o firmware, um reparo da Saúde, aplicar ou desfazer um ajuste — pede a sua senha e fica registrado, e só roda depois de você confirmar o que será feito; fechar o diálogo cancela. Os ajustes da Otimização têm **Desfazer**.
+
+          As ações que pedem senha ainda não foram validadas em uso: foram testadas com programas falsos e com o `apt-get` em modo simulação. Se alguma falhar na sua máquina, o botão **Detalhes** mostra a mensagem.
 
           ### O que mudou nesta versão
 
@@ -130,7 +132,7 @@ jobs:
 
           kernel e reinício pendente, atualizações de segurança, serviços com falha, erros do boot, relógio, DNS, espaço em disco, TRIM do SSD, saúde do disco (SMART, pelo udisks2), memória e swap, bateria, impressão (filas paradas), firmware (LVFS), driver proprietário recomendado, componentes de jogos (Vulkan, GameMode, MangoHud, GameScope, Wine, Steam), arquivos temporários e cache de pacotes.
 
-          A página **Otimização** tem 7 itens (tempo até o desktop, programas da sessão, perfil de energia, swappiness, TRIM do SSD agora, cache de pacotes do apt e cache do usuário).
+          A página **Otimização** tem **8 ajustes com caixinha**, como no app do Windows: swappiness 10, TRIM do SSD agora, TRIM automático toda semana, perfil de energia desempenho, tela nunca apagar, não suspender sozinho na tomada, mouse sem aceleração e limpar cache do apt — com *Marcar recomendados*, *Aplicar* (uma senha só), *Desfazer* e *Desfazer tudo*. Em **Drivers** e **Jogos**, marque e clique em *Instalar*; em **Saúde**, use os botões da área *Reparos*. Nada roda sem você confirmar antes.
 
           > Compilado por este workflow, só depois de o portão confirmar o CI "Rust (Linux)" aprovado neste commit ou num ancestral.
           NOTAS

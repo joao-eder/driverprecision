@@ -12,6 +12,7 @@ Problemas conhecidos, sintomas, causa confirmada, solução testada e como recup
 - [Linux: a janela não compila (X11, xcb, Wayland, fontconfig)](#linux-a-janela-não-compila-x11-xcb-wayland-fontconfig)
 - [Linux: a janela não abre / abre e fecha](#linux-a-janela-não-abre--abre-e-fecha)
 - [Linux: menu lateral não clicava (v0.2.0)](#linux-menu-lateral-não-clicava-v020)
+- [Linux v0.3.0: botões difíceis de clicar e Otimização que só verifica](#linux-v030-botões-difíceis-de-clicar-e-otimização-que-só-verifica)
 - [Linux: onde está o .deb](#linux-onde-está-o-deb)
 - [Release não sai: o portão negou](#release-não-sai-o-portão-negou)
 - [Release (Linux) falhou logo depois do merge](#release-linux-falhou-logo-depois-do-merge)
@@ -62,7 +63,7 @@ sudo apt remove  <pacote>
 
 **O que a correção não muda:** o CI continua sem executar o `pkexec`. A janela chamando o helper com a senha de verdade é a validação em uso do mantenedor — até esta data, não registrada.
 
-**Como reproduzir** — **[conferido]**, sem root e sem tocar no sistema (usa `apt-get`, `fwupdmgr`, `fstrim` e, desde a 0.3.0, `resolvectl`, `systemd-tmpfiles`, `lpstat`, `cancel`, `cupsenable` e `sysctl` falsos):
+**Como reproduzir** — **[conferido]**, sem root e sem tocar no sistema (usa `apt-get`, `fwupdmgr`, `fstrim` e, desde a 0.3.0, `resolvectl`, `systemd-tmpfiles`, `lpstat`, `cancel`, `cupsenable` e `sysctl` falsos; desde a 0.4.0, também `systemctl` e `powerprofilesctl` falsos):
 
 ```bash
 bash linux/ferramentas/reproducao_dp_priv.sh     # cada passo diz o que era esperado
@@ -73,6 +74,7 @@ Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acresc
 - Na 0.2.1, o passo 1 mostra `apt-get instalar -y -- mangohud` (em vez de `install`), o passo 2 chama `instalar` de novo e mantém o registro, o passo 3 repete o plano, e nos passos de registro impossível `firmware` e `trim` rodam mesmo assim.
 - Na 0.2.2, a saída bate com o "esperado" de cada passo **[conferido em 10/12/2026, Ubuntu 24.04.5]**: `install` no passo 1, `remove` e registro `[]` no passo 2, `nada para desfazer` no passo 3, registro vazio depois da ação que o apt recusou (passo 5), data legível e registro zerado no passo 6, nenhuma chamada feita quando não há registro (passos 7 e 8), e `CONFERÊNCIA OK` com os 16 itens na conferência (passo 13 no script atual).
 - **0.3.0 (ações novas do helper) [conferido em 11/12/2026, Ubuntu 24.04.5]:** além dos passos acima, o script confere as limpezas (passo 7), a impressão sem fila parada, com fila parada e com o CUPS fora do ar (passo 8), o swappiness — recusado quando `/etc/sysctl.conf` define o valor, arquivo removido quando o `sysctl` falha, aplicado, "já está", valor inválido e *Desfazer* devolvendo 60 (passo 9) — e todas as ações recusadas quando não há registro (passos 10 e 11). `CONFERÊNCIA OK` com os 42 itens do passo 13. O `lpstat` de verdade, com uma impressora parada, **não foi executado**: precisa desabilitar a fila, o que exige administrador — a leitura da saída segue o formato do fonte do CUPS 2.4.11 e está **[hipótese]** até a validação em uso.
+- **0.4.0 (ajustes novos do helper) [conferido em 11/12/2026, Ubuntu 24.04.5]:** passos 9g a 9p — TRIM semanal desligado (consulta e `enable --now`, com "desligado" no registro), já ligado (só consultas), ligado mas parado (só `start`), perfil de energia (lê, troca e guarda o de antes; já em desempenho só lê), `lote swappiness-10+apt-limpar` (as duas ações, na ordem), lote fora da lista (código 2 e nada roda), *desfazer* só do perfil (o resto continua no registro), *desfazer* do TRIM semanal e do swappiness (ordem inversa) e *desfazer* de ação sem reverso (código 2). No passo 11, sem registro, `trim-semanal`, `perfil-desempenho` e o lote também são recusados. `CONFERÊNCIA OK` com os 78 itens do passo 13. O `systemctl` e o `powerprofilesctl` de verdade **não foram executados**.
 
 ## Linux: "o app pode aplicar por você" (swappiness) — não existia essa ação
 
@@ -82,7 +84,7 @@ Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acresc
 
 **Causa confirmada.** Nem a janela nem o helper têm ação para alterar swappiness; a lista fechada do helper é `instalar`, `remover`, `firmware`, `trim` e `desfazer`. A tela de Otimização só mede (5 itens).
 
-**Solução (0.3.0).** A ação foi implementada: `driverprecision-priv swappiness 10` grava `/etc/sysctl.d/99-driverprecision.conf`, aplica com `sysctl` e guarda o valor anterior para o *Desfazer*. Na janela, o item *Troca de memória* mostra o botão *Aplicar swappiness 10* quando o valor é maior que 10; o diálogo de confirmação explica e o polkit pede a senha. O texto do item agora descreve o que o botão faz. Na 0.2.2 o caminho manual continua valendo: `sudo sysctl vm.swappiness=10` (só até reiniciar) ou gravar `vm.swappiness=10` em `/etc/sysctl.d/`. **O botão com a senha de verdade não foi testado.**
+**Solução (0.3.0).** A ação foi implementada: `driverprecision-priv swappiness 10` grava `/etc/sysctl.d/99-driverprecision.conf`, aplica com `sysctl` e guarda o valor anterior para o *Desfazer*. Na 0.3.0, o item *Troca de memória* mostrava o botão *Aplicar swappiness 10*; **na 0.4.0** é a linha *Swappiness 10* da tela *Otimização* (caixinha, *Aplicar*, *Desfazer*). Em ambas, o diálogo de confirmação explica e só depois o polkit pede a senha. O texto do item agora descreve o que o botão faz. Na 0.2.2 o caminho manual continua valendo: `sudo sysctl vm.swappiness=10` (só até reiniciar) ou gravar `vm.swappiness=10` em `/etc/sysctl.d/`. **O botão com a senha de verdade não foi testado.**
 
 ## Linux: a janela não compila (X11, xcb, Wayland, fontconfig)
 
@@ -120,11 +122,24 @@ Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acresc
 
 **Solução.** `Sense::click()` no item de menu (v0.2.1). A janela abre normalmente com a correção **[conferido]**; o teste do clique em uso, pelo mantenedor, **ainda não está registrado**.
 
-**Regra para não repetir:** qualquer widget interativo em `gui.rs` usa `Sense::click()` — menu, linha da tabela e categoria.
+**Regra para não repetir:** qualquer widget interativo da janela usa `Sense::click()` — menu, linha da tabela e categoria.
+
+## Linux v0.3.0: botões difíceis de clicar e Otimização que só verifica
+
+**[relatado pelo mantenedor — teste da 0.3.0 em 11/12/2026] [corrigido na 0.4.0; falta validar em uso]**
+
+**Sintoma.** Na janela da 0.3.0, os botões pareciam bugados: tinha de clicar várias vezes, ou em um ponto certo do texto, para o clique valer; a tabela saltava de lugar ao selecionar uma linha. E a tela *Otimização* "não fazia nada, só verificava" — não tinha como marcar e aplicar como no app do Windows.
+
+**Causa** **[conferido em 11/12/2026]**. Quatro coisas juntas: (1) dentro das linhas da tabela, das categorias e dos itens do menu os textos eram rótulos selecionáveis — no `egui` eles são widgets que ficam com o clique no meio do texto, e a linha só recebia o clique nas bordas; (2) o realce da linha era pintado depois do texto; (3) a linha de botões só existia quando havia algo selecionado, então a tabela mudava de altura a cada seleção; (4) a tela só era redesenhada quando o mouse se mexia, então um clique parecia ignorado até o mouse andar. *Otimização*, por sua vez, era uma lista de leituras com um botão por item, não a tela de ajustes do Windows.
+
+**Solução (0.4.0).** A janela foi refeita ([D-24](DECISIONS.md#d-24)): rótulos não selecionáveis; linha, categoria e item do menu são um retângulo clicável (`allocate_exact_size` com `Sense::click()`) com o texto pintado por cima; fundo antes do texto; alturas fixas; barra de botões sempre presente (desabilitada quando não cabe usar); um novo quadro pedido sempre que o estado muda. *Otimização* passou a ter os 8 ajustes com caixinha, *Aplicar*, *Desfazer* e *Desfazer tudo*. **Cobertura:** 28 testes da janela sem abri-la (os cliques vão nas posições reais dos widgets) e cliques de verdade na janela aberta em X11 **[conferido em 11/12/2026]**. **Não testado:** a janela nova no Wayland nativo e qualquer botão com a senha de verdade.
+
+**Regra para não repetir:** dentro de linha, categoria e item do menu, nenhum widget de texto — só retângulo clicável e pintor (`tabela.rs`); botão que depende de seleção fica no lugar, desabilitado, em vez de aparecer e sumir.
+
 
 ## Linux: onde está o .deb
 
-- Na release da versão: <https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.2.2> (`driverprecision_0.2.2-1_amd64.deb` e `SHA256SUMS.txt`). Instale com `sudo apt install ./driverprecision_0.2.2-1_amd64.deb`.
+- Na release da versão: <https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.4.0> (`driverprecision_0.4.0-1_amd64.deb` e `SHA256SUMS.txt`). Instale com `sudo apt install ./driverprecision_0.4.0-1_amd64.deb`.
 - A versão Linux tem release **própria** (`linux-vX.Y.Z`), separada da do Windows (`vX.Y.Z`). O badge de versão do README aponta para a release "Latest" do repositório, que muda conforme a última publicada.
 - **Texto das releases Linux:** as notas de `linux-v0.2.0` e `linux-v0.2.1` ainda dizem "prévia … Saúde do PC, somente leitura", e o título de `linux-v0.2.1` saiu como "DriverPrecision linux-v0.2.1 (Linux)". **[conferido — texto das releases]** Da `linux-v0.2.2` em diante o texto do workflow está corrigido: o título é "DriverPrecision para Linux X.Y.Z", o texto-modelo descreve as quatro páginas e a senha, e a seção "O que mudou nesta versão" é tirada do `CHANGELOG.md` — as linhas marcadas com `(vX.Y.Z)` —, então não fica presa a uma fase. Se a versão não tiver linha marcada, as notas dizem isso. **[conferido no workflow]** A `linux-v0.2.2` foi a primeira a sair com esse texto; as notas saíram certas, mas **o título saiu sem o número** ("DriverPrecision para Linux "): a variável da versão só existia no passo das notas, não no passo que publica. O título foi corrigido à mão na página **[conferido]** e o workflow, no PR #15 — o número passa a sair da própria tag. **[não corrigido]:** os textos das releases `linux-v0.2.0` e `linux-v0.2.1` já publicadas, e as notas da `v1.6.1` apontarem para a `linux-v0.2.0` — editar uma release já publicada é decisão do mantenedor.
 
