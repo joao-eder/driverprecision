@@ -16,6 +16,7 @@ Problemas conhecidos, sintomas, causa confirmada, solução testada e como recup
 - [Linux: onde está o .deb](#linux-onde-está-o-deb)
 - [Release não sai: o portão negou](#release-não-sai-o-portão-negou)
 - [Release (Linux) falhou logo depois do merge](#release-linux-falhou-logo-depois-do-merge)
+- [Notas da release Linux saíram com texto de uso de um programa](#notas-da-release-linux-saíram-com-texto-de-uso-de-um-programa)
 - [O workflow rodou, mas nada aparece em `gh run list --commit`](#o-workflow-rodou-mas-nada-aparece-em-gh-run-list---commit)
 - [Arquivos de build entraram no Git (`linux/target`)](#arquivos-de-build-entraram-no-git-linuxtarget)
 - [O pull request foi mergeado e nenhuma execução do Actions começou](#o-pull-request-foi-mergeado-e-nenhuma-execução-do-actions-começou)
@@ -169,6 +170,10 @@ e compare o `headSha` com o commit sendo publicado e com os pais dele.
 ## Release (Linux) falhou logo depois do merge
 
 **[relatado — ocorreu em 08/12/2026 nas tentativas da linux-v0.2.1]**. O disparo foi feito segundos após o merge, antes de o "Rust (Linux)" daquele commit terminar ou aparecer na listagem. **Solução:** esperar o CI do Rust terminar com sucesso no `main` e só então disparar (`gh workflow run release-linux.yml`) — ou enviar a tag `linux-vX.Y.Z`. O próprio workflow tenta por alguns minutos antes de negar.
+
+## Notas da release Linux saíram com texto de uso de um programa
+
+**[conferido — ocorreu na `linux-v0.4.0`, 11/12/2026]**. No lugar de "`apt-get`" entre crases, as notas publicadas trouxeram `apt 2.8.4 (amd64)` seguido do texto de uso do apt. **Causa:** as notas são gravadas num heredoc sem aspas (`cat > notas.md <<NOTAS`), onde uma crase não escapada manda o shell **executar** o que está entre elas. O `apt-get` rodou sem argumentos (só imprimiu o uso; nada foi instalado nem alterado). **Solução:** notas da release corrigidas à mão (`gh release edit --notes-file`) e crase escapada (``\` ``) no workflow. **Regra:** nesse heredoc, toda crase vai escapada, como já acontecia nas linhas antigas.
 
 ## O workflow rodou, mas nada aparece em `gh run list --commit`
 

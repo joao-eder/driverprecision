@@ -114,7 +114,7 @@ jobs:
 
           A verificação é livre. O que altera o sistema — instalar um componente, atualizar o firmware, um reparo da Saúde, aplicar ou desfazer um ajuste — pede a sua senha e fica registrado, e só roda depois de você confirmar o que será feito; fechar o diálogo cancela. Os ajustes da Otimização têm **Desfazer**.
 
-          As ações que pedem senha ainda não foram validadas em uso: foram testadas com programas falsos e com o `apt-get` em modo simulação. Se alguma falhar na sua máquina, o botão **Detalhes** mostra a mensagem.
+          As ações que pedem senha ainda não foram validadas em uso: foram testadas com programas falsos e com o \`apt-get\` em modo simulação. Se alguma falhar na sua máquina, o botão **Detalhes** mostra a mensagem.
 
           ### O que mudou nesta versão
 
