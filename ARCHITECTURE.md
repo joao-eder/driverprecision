@@ -97,7 +97,7 @@ Workspace em `linux/Cargo.toml` (versão única `0.2.2`, herdada por todos; `res
 | Crate | Arquivos | Responsabilidade | O que não faz |
 |---|---|---|---|
 | `dp-core` | `lib.rs` (223) | `Nivel`, `Resultado`, `Relatorio` e regras puras (limiar de espaço em disco, de memória, saúde e ciclos de bateria). | Nenhuma chamada de sistema; não depende de `dp-platform`. |
-| `dp-platform` | `lib.rs` (242), `linux/mod.rs` (148), `linux/checks.rs` (1.777), `linux/paginas.rs` (703) | A trait `Fonte` e o Linux sobre ela: as 15 verificações de Saúde e os coletores de Drivers, Jogos e Otimização. | Nada de interface; nada com privilégio. |
+| `dp-platform` | `lib.rs` (242), `linux/mod.rs` (148), `linux/checks.rs` (2.263), `linux/paginas.rs` (703) | A trait `Fonte` e o Linux sobre ela: as 15 verificações de Saúde (o SMART, desde a 0.3.0, pelo udisks2 — [D-22](DECISIONS.md#d-22)) e os coletores de Drivers, Jogos e Otimização. | Nada de interface; nada com privilégio. |
 | `driverprecision` | `main.rs` (88), `gui.rs` (1.055) | O binário do usuário: a janela (`egui`) e a linha de comando, os dois sobre os mesmos coletores. | Regras e ações privilegiadas. |
 | `dp-priv` | `main.rs` (1.740) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações: pacotes do `apt-get`, firmware (`fwupdmgr`), TRIM (`fstrim`), swappiness (`sysctl` + arquivo em `/etc/sysctl.d`), limpeza do cache do apt, do cache DNS e dos temporários, e destravamento de impressão (CUPS), com registro para desfazer; a parte que decide é testada com um executor falso. | Qualquer coisa fora da lista fechada. |
 
@@ -116,7 +116,7 @@ fn home(&self) -> Option<PathBuf>;
 
 `FonteReal` é a implementação de produção. Os testes usam uma `FonteFalsa` com as saídas reais das ferramentas gravadas como texto, então **cada verificação é testável em qualquer máquina**, sem root e sem depender do estado do computador. Para somar uma verificação nova: escreva a função recebendo `&dyn Fonte`, registre-a em `VERIFICACOES` e acrescente um caso com uma saída falsa.
 
-Ferramentas externas invocadas pela leitura [conferido]: `dpkg-query`, `ubuntu-drivers`, `pro` (Ubuntu Pro), `timedatectl`, `systemd-analyze`, `systemctl`, `smartctl`, `powerprofilesctl`, além de `fwupdmgr`, `lsblk` e `journalctl`. Ferramenta que não existe ou não responde vira **"não se aplica"**, nunca "OK".
+Ferramentas externas invocadas pela leitura [conferido]: `dpkg-query`, `ubuntu-drivers`, `pro` (Ubuntu Pro), `timedatectl`, `systemd-analyze`, `systemctl`, `powerprofilesctl`, além de `fwupdmgr`, `lsblk`, `journalctl` e, desde a 0.3.0, `busctl` (consulta ao udisks2, que lê o SMART dos discos). Ferramenta que não existe ou não responde vira **"não se aplica"**, nunca "OK".
 
 ### 3.3 Fluxos
 
@@ -195,7 +195,7 @@ Consequências práticas desse desenho:
 | Build do `.exe` | `pyinstaller==6.11.1`, `pillow==13.0.0` e as dependências condicionais do Windows (`pefile`, `pywin32-ctypes`…), todas com hash em `requirements-build.txt` (`pip install --require-hashes`). |
 | Qualidade (CI) | `ruff==0.14.14`, `mypy==2.4.1`, `bandit==1.9.4`, `coverage==7.18.0`, `pip-audit==2.10.1` (`requirements-dev.txt`). |
 | Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `serde`/`serde_json`, `libc`. Versões exatas travadas em `linux/Cargo.lock`. |
-| Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`, `sysctl`; opcionais: `smartctl`, `fwupdmgr`, `ubuntu-drivers`, `pro`, `resolvectl` (limpar o cache DNS), `systemd-tmpfiles` (limpar temporários), `lpstat`/`cancel`/`cupsenable` (destravar impressão). |
+| Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`, `sysctl`; opcionais: `fwupdmgr`, `ubuntu-drivers`, `pro`, `resolvectl` (limpar o cache DNS), `systemd-tmpfiles` (limpar temporários), `lpstat`/`cancel`/`cupsenable` (destravar impressão). |
 | Sistema (Linux, para compilar a janela) | `pkg-config`, `libx11-dev`, `libxcb1-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libfontconfig1-dev`. |
 | Sistema (Windows) | PowerShell, WMI, `powercfg`, `bcdedit`, `expand.exe`, `pnputil`, `msiexec`, Windows Update (API WUA). |
 

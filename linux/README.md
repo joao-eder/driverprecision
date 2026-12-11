@@ -110,7 +110,7 @@ temporária, e gera um `env.sh` a ser carregado antes do `cargo build`.
 |---|---|
 | Sistema | Kernel e reinício pendente (kernel mais novo em `/boot`, `reboot_required` do `pro`), atualizações de segurança (`pro security-status`), serviços com falha (`systemctl --failed`), erros deste boot (`journalctl -b -p err`), relógio (NTP) |
 | Rede | DNS resolvendo (com timeout) e servidores em `/etc/resolv.conf` |
-| Hardware | Espaço em disco (o pior ponto de montagem real), TRIM do SSD (`lsblk -D` + `fstrim.timer`), SMART (por enquanto só detecta o `smartctl`; a leitura exige root e entra na etapa privilegiada), memória e swap, bateria (`/sys/class/power_supply`) |
+| Hardware | Espaço em disco (o pior ponto de montagem real), TRIM do SSD (`lsblk -D` + `fstrim.timer`), SMART (desde a 0.3.0 lido de verdade pelo udisks2, sem senha: disco falhando ou com aviso crítico é Atenção, 70 °C ou mais é Aviso; sem udisks2 ou sem disco que informe saúde é "não se aplica" — [D-22](../DECISIONS.md#d-22)), memória e swap, bateria (`/sys/class/power_supply`) |
 | Drivers e firmware | Atualizações de firmware (`fwupdmgr get-updates`, LVFS), driver proprietário recomendado pelo Ubuntu (`ubuntu-drivers devices` + `dpkg-query`) |
 | Jogos | Vulkan, Vulkan 32 bits, GameMode, MangoHud, GameScope, Wine, Steam (`dpkg-query`) |
 | Limpeza | Cache do apt e revisões antigas de snap (só mede; a limpeza entra com o `pkexec`) |
@@ -122,9 +122,11 @@ está tudo bem sem ter olhado.
 
 1. Validação em uso pelo mantenedor, na 0.2.2: menu lateral clicável, instalar com a senha,
    atualizar firmware, desfazer.
-2. Fechar o que falta no Linux — a ordem é a decidir com o mantenedor: Otimização que aplica (TRIM,
-   limpeza de pacotes, SMART e relógio/NTP), com registro e desfazer; SMART real (via `smartctl -j`,
-   no binário privilegiado); a área de Reparos da Saúde.
+2. Fechar o que falta no Linux (0.3.0) — decidido com o mantenedor em 11/12/2026: Otimização que aplica
+   (swappiness 10, TRIM do SSD agora, limpar o cache do apt), com registro e desfazer; a área de
+   Reparos da Saúde (cache DNS, impressão travada, temporários); SMART real (feito: pelo udisks2,
+   sem senha). Fora de escopo por enquanto: sincronização do relógio, `autoremove`, pacotes
+   quebrados, reiniciar a rede, verificação de disco, `~/.cache` e versões antigas do snap.
 3. Port do Windows para Rust, reaproveitando `dp-core` e trocando só `dp-platform` — depois da
    validação do Linux, quando o mantenedor mandar começar. Depois, macOS.
 

@@ -5,7 +5,7 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 - **Situação:** **ativa** (vale hoje) · **substituída** (valia e foi trocada — o item que a substitui está indicado) · **pendente** (ainda não decidida).
 - **Fonte:** onde a decisão está documentada. **[conferido]** = verificado em 10/12/2026 no código ou executando; **[relatado]** = vem do CHANGELOG, do PR ou da conversa com o mantenedor.
 
-Índice: [D-01](#d-01) · [D-02](#d-02) · [D-03](#d-03) · [D-04](#d-04) · [D-05](#d-05) · [D-06](#d-06) · [D-07](#d-07) · [D-08](#d-08) · [D-09](#d-09) · [D-10](#d-10) · [D-11](#d-11) · [D-12](#d-12) · [D-13](#d-13) · [D-14](#d-14) · [D-15](#d-15) · [D-16](#d-16) · [D-17](#d-17) · [D-18](#d-18) · [D-19](#d-19) · [D-20](#d-20) · [D-21](#d-21)
+Índice: [D-01](#d-01) · [D-02](#d-02) · [D-03](#d-03) · [D-04](#d-04) · [D-05](#d-05) · [D-06](#d-06) · [D-07](#d-07) · [D-08](#d-08) · [D-09](#d-09) · [D-10](#d-10) · [D-11](#d-11) · [D-12](#d-12) · [D-13](#d-13) · [D-14](#d-14) · [D-15](#d-15) · [D-16](#d-16) · [D-17](#d-17) · [D-18](#d-18) · [D-19](#d-19) · [D-20](#d-20) · [D-21](#d-21) · [D-22](#d-22)
 
 ---
 
@@ -196,3 +196,11 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 - **Justificativa:** declarada pelo mantenedor no início do trabalho ("esta é minha máquina de produção, cuidado").
 - **Consequências:** operações que peçam senha ou mudem o sistema não são testadas localmente durante o desenvolvimento; dependem do CI ou do teste em uso do mantenedor.
 - **Situação:** ativa. **Fonte:** conversa com o mantenedor (07/12/2026, 14:43). **[relatado]**
+
+<a id="d-22"></a>
+## D-22 — SMART dos discos lido pelo udisks2, sem senha
+
+- **Decisão:** a *Saúde do disco (SMART)* é lida pelo serviço do sistema udisks2 (D-Bus, através do `busctl`), e não pelo `smartctl` dentro do binário privilegiado. Disco que se declara falhando (SATA, `SmartFailing`) ou com aviso crítico (NVMe, `SmartCriticalWarning`) é **Atenção**; disco a 70 °C ou mais é **Aviso**. Medição guardada pelo udisks2 com mais de 15 minutos: o app pede a atualização (`SmartUpdate`) e relê; se o pedido é recusado, mostra a medição que existe, com a idade. Sem udisks2, ou sem nenhum disco que informe saúde (pendrives, caixas USB), é **"não se aplica"** ([D-12](#d-12)).
+- **Justificativa:** escolha do mantenedor ("sem senha, pelo udisks2"): a leitura fica livre de senha como as outras verificações, e o udisks2 já resolve SATA, SAT (caixas USB) e NVMe. Não se monta linha de comando com nome de disco: o único dado que volta ao sistema é o caminho de objeto que o próprio udisks2 informou, e só depois de conferir a forma (prefixo `/org/freedesktop/UDisks2/drives/`, sem espaços nem caracteres de controle). Número de série nunca entra no que o app mostra.
+- **Consequências:** menos detalhe que o `smartctl -a` (sem a tabela de atributos, sem teste de superfície) — por isso a dica de *Atenção* continua indicando o `smartmontools`, com senha, para quem quiser a tabela. O limiar de temperatura (70 °C) é do projeto, não do fabricante. A atualização depende o polkit liberar `org.freedesktop.udisks2.ata-smart-update` (liberado por padrão na sessão ativa do Ubuntu); sem isso o item funciona com a medição antiga. O parser do JSON segue o formato de `busctl --json=short`; se uma versão futura do `busctl` mudar o formato, o item vira "não se aplica" — nunca OK.
+- **Situação:** ativa. **Fonte:** decisão do mantenedor (11/12/2026) **[relatado]**; leitura real nesta máquina, NVMe, sem senha, também de fora de sessão gráfica **[conferido em 11/12/2026, Ubuntu 24.04.5, udisks2 2.10.1]**; o formato das propriedades SATA vem do manual do udisks2 — não havia disco SATA na máquina **[hipótese]**; a dica de *Atenção* e a de *Aviso* não foram vistas com um disco falhando ou quente de verdade **[não testado]**.
