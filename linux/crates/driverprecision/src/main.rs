@@ -74,6 +74,13 @@ fn pagina(comando: &str, args: &[String]) -> ExitCode {
         if !r.dica.is_empty() {
             println!("      → {}", r.dica);
         }
+        // a linha de comando continua somente leitura: ela só avisa que a janela tem o botão
+        if let Some(acao) = r.acao {
+            println!(
+                "      ⚙ ação disponível na janela: \"{}\" (pede a sua senha)",
+                acao.rotulo()
+            );
+        }
     }
     println!(
         "\n{}: {} OK, {} informação, {} aviso, {} atenção, {} não se aplicam",

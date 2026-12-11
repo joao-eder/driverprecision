@@ -4,11 +4,16 @@
 //! logo, tabela com cabeçalho e categorias expansíveis, msg colorida e botões na base. A leitura é
 //! sempre livre; o que muda o sistema vai pelo `pkexec` (binário `driverprecision-priv`), que pede
 //! a senha. As verificações rodam em threads e a janela só recebe os dados por canais.
+//!
+//! Os itens de Saúde e Otimização podem trazer uma [`Acao`] (reparo ou otimização que o app faz por
+//! eles). A janela mostra o botão só para o item selecionado, explica o que será feito e só depois
+//! de confirmado chama o helper. A janela nunca inventa comando: cada ação vira um dos verbetes da
+//! lista fechada do helper (`dp_platform::linux::comando_privilegiado`).
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver};
 
-use dp_core::{Nivel, Relatorio, Resultado};
+use dp_core::{Acao, Nivel, Relatorio, Resultado};
 use dp_platform::linux::{
     DadosDrivers, EstadoComponente, EstadoJogos, OtimizacaoLinux, SaudeLinux,
 };
@@ -57,10 +62,10 @@ impl Pagina {
 
     fn sub(self) -> &'static str {
         match self {
-            Pagina::Saude => "Segurança, integridade do sistema, memória e rede numa olhada só. A verificação só lê; nada é alterado.",
+            Pagina::Saude => "Segurança, integridade do sistema, memória e rede numa olhada só. A verificação só lê; os reparos pedem a sua senha.",
             Pagina::Drivers => "Firmware pelo LVFS e drivers proprietários recomendados pelo Ubuntu. A leitura é livre; instalar e atualizar pedem a sua senha.",
             Pagina::Jogos => "O que falta para rodar jogos: Vulkan, GameMode, MangoHud, GameScope, Wine e Steam.",
-            Pagina::Otimiza => "Tempo de boot, energia, inicialização e limpeza — tudo medido na sua máquina, com sugestões seguras.",
+            Pagina::Otimiza => "Tempo de boot, energia, inicialização e limpeza — tudo medido na sua máquina; o que o app aplica pede a sua senha.",
         }
     }
 
@@ -324,6 +329,18 @@ struct Janela {
     /// Ação via pkexec em andamento (o canal traz (ok, mensagem)).
     rx_acao: Option<Receiver<(bool, String)>>,
     resultado_acao: Option<(bool, String)>,
+    /// Ação esperando a pessoa confirmar (o diálogo fica aberto até continuar ou cancelar).
+    confirmacao: Option<Acao>,
+}
+
+/// Decisão do diálogo de confirmação: `clicou` é `None` (nenhum botão), `Some(false)` (Cancelar)
+/// ou `Some(true)` (Continuar). Devolve (a confirmação que segue aberta, a ação a executar).
+fn decidir_confirmacao(aberta: Option<Acao>, clicou: Option<bool>) -> (Option<Acao>, Option<Acao>) {
+    match (aberta, clicou) {
+        (Some(acao), Some(true)) => (None, Some(acao)),
+        (Some(_), Some(false)) => (None, None),
+        (segue, _) => (segue, None),
+    }
 }
 
 impl Janela {
@@ -361,6 +378,7 @@ impl Janela {
             colapsados: HashSet::new(),
             rx_acao: None,
             resultado_acao: None,
+            confirmacao: None,
         };
         j.carregar(Pagina::Saude);
         j
@@ -413,42 +431,45 @@ impl Janela {
         }
     }
 
-    /// Ação privilegiada via pkexec (o polkit pede a senha do usuário).
-    fn executar(&mut self, args: &[&str]) {
-        if self.rx_acao.is_some() {
+    /// Ação privilegiada via pkexec (o polkit pede a senha do usuário). `feito` é a mensagem
+    /// mostrada quando termina bem.
+    fn executar(&mut self, args: &[&str], feito: &str) {
+        // duas ações ao mesmo tempo, ou com um diálogo de confirmação aberto, não
+        if self.rx_acao.is_some() || self.confirmacao.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         self.rx_acao = Some(rx);
         self.resultado_acao = None;
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let feito = feito.to_string();
         std::thread::spawn(move || {
             let saida = std::process::Command::new("pkexec")
                 .arg(PRIV)
                 .args(&args)
                 .output();
             let (ok, msg) = match saida {
-                Ok(o) if o.status.success() => (true, "concluído".to_string()),
+                Ok(o) if o.status.success() => (true, feito),
                 Ok(o) => {
                     let erro = String::from_utf8_lossy(&o.stderr);
                     if erro.contains("dismissed")
                         || erro.contains("canceled")
                         || erro.contains("cancelled")
                     {
-                        (false, "cancelado por você".to_string())
+                        (false, "Ação cancelada por você".to_string())
                     } else {
                         let ultima = erro.trim().lines().last().unwrap_or("").to_string();
                         (
                             false,
                             format!(
-                                "falhou (código {}): {}",
+                                "Ação falhou (código {}): {}",
                                 o.status.code().unwrap_or(-1),
                                 ultima
                             ),
                         )
                     }
                 }
-                Err(e) => (false, format!("não consegui rodar o pkexec ({e})")),
+                Err(e) => (false, format!("Ação não conseguiu rodar o pkexec ({e})")),
             };
             let _ = tx.send((ok, msg));
         });
@@ -695,6 +716,7 @@ impl eframe::App for Janela {
                     if item_menu(ui, item, self.atual) && self.atual != item.pagina {
                         self.atual = item.pagina;
                         self.resultado_acao = None;
+                        self.confirmacao = None;
                         self.detalhes_aberto = false;
                         if self.tabela().is_none() && !self.rodando() {
                             self.carregar(item.pagina);
@@ -757,8 +779,13 @@ impl eframe::App for Janela {
                     ) {
                         self.detalhes_aberto = !self.detalhes_aberto;
                     }
-                    if botao(ui, "Desfazer", CARTAO_2, !acao_em_andamento) {
-                        self.executar(&["desfazer"]);
+                    if botao(
+                        ui,
+                        "Desfazer",
+                        CARTAO_2,
+                        !acao_em_andamento && self.confirmacao.is_none(),
+                    ) {
+                        self.executar(&["desfazer"], "Ação desfeita");
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if botao_azul(ui, "Verificar de novo", !rodando) {
@@ -805,9 +832,9 @@ impl eframe::App for Janela {
                 if let Some((ok, msg)) = &self.resultado_acao {
                     ui.label(
                         RichText::new(if *ok {
-                            format!("✔ Ação {msg}.")
+                            format!("✔ {msg}.")
                         } else {
-                            format!("⚠ Ação {msg}.")
+                            format!("⚠ {msg}.")
                         })
                         .strong()
                         .size(13.0)
@@ -857,7 +884,7 @@ impl eframe::App for Janela {
                                     "Atualizar firmware",
                                     tem_firmware && !acao_em_andamento,
                                 ) {
-                                    self.executar(&["firmware"]);
+                                    self.executar(&["firmware"], "Ação concluída");
                                 }
                                 if let Some(pkg) = self.pkg_selecionado() {
                                     if botao_azul(
@@ -865,7 +892,10 @@ impl eframe::App for Janela {
                                         &format!("Instalar {pkg}"),
                                         !acao_em_andamento,
                                     ) {
-                                        self.executar(&["instalar", pkg.as_str()]);
+                                        self.executar(
+                                            &["instalar", pkg.as_str()],
+                                            "Ação concluída",
+                                        );
                                     }
                                 }
                             }
@@ -876,11 +906,21 @@ impl eframe::App for Janela {
                                         &format!("Instalar {pkg}"),
                                         !acao_em_andamento,
                                     ) {
-                                        self.executar(&["instalar", pkg.as_str()]);
+                                        self.executar(
+                                            &["instalar", pkg.as_str()],
+                                            "Ação concluída",
+                                        );
                                     }
                                 }
                             }
-                            _ => {}
+                            Pagina::Saude | Pagina::Otimiza => {
+                                // reparo/otimização do item selecionado: primeiro confirma
+                                if let Some(acao) = self.acao_selecionada() {
+                                    if botao_azul(ui, &acao.rotulo(), !acao_em_andamento) {
+                                        self.confirmacao = Some(acao);
+                                    }
+                                }
+                            }
                         },
                     );
                 });
@@ -1029,10 +1069,69 @@ impl eframe::App for Janela {
                             });
                     });
             });
+
+        // ---------------------------------------------------------------- confirmação
+        // Nenhuma ação de Saúde/Otimização roda sem a pessoa ler o que será feito e confirmar.
+        let mut clicou = None;
+        if let Some(acao) = self.confirmacao {
+            egui::Window::new("Confirmar ação")
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(460.0)
+                .frame(
+                    Frame::new()
+                        .fill(CARTAO)
+                        .stroke(Stroke::new(1.0, BORDA))
+                        .inner_margin(Margin::symmetric(20, 16)),
+                )
+                .show(ui, |ui| {
+                    ui.set_max_width(440.0);
+                    ui.label(
+                        RichText::new(acao.rotulo())
+                            .strong()
+                            .size(15.0)
+                            .color(TEXTO),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(acao.confirmacao()).size(13.0).color(TEXTO));
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("O sistema vai pedir a sua senha.")
+                            .size(12.0)
+                            .color(SUAVE),
+                    );
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if botao(ui, "Cancelar", CARTAO_2, true) {
+                            clicou = Some(false);
+                        }
+                        if botao_azul(ui, "Continuar", true) {
+                            clicou = Some(true);
+                        }
+                    });
+                });
+        }
+        let (segue, executar) = decidir_confirmacao(self.confirmacao.take(), clicou);
+        self.confirmacao = segue;
+        if let Some(acao) = executar {
+            let args = dp_platform::linux::comando_privilegiado(acao);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            self.executar(&args, &acao.feito());
+        }
     }
 }
 
 impl Janela {
+    /// A ação (reparo ou otimização) do item selecionado em Saúde ou Otimização, se ele tem uma.
+    fn acao_selecionada(&self) -> Option<Acao> {
+        let id = self.selecionado.as_deref()?;
+        match self.atual {
+            Pagina::Saude | Pagina::Otimiza => self.tabela()?.primeiro(id)?.acao,
+            _ => None,
+        }
+    }
+
     /// O pacote instalável do item selecionado, se a página e o item têm ação (drv:/jg:).
     fn pkg_selecionado(&self) -> Option<String> {
         let id = self.selecionado.as_deref()?;
@@ -1050,6 +1149,45 @@ impl Janela {
                 (!c.instalado).then(|| c.pacote.to_string())
             }
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn nenhuma_acao_roda_sem_confirmar() {
+        let abrir = Some(Acao::LimparDns);
+        // diálogo recém-aberto: nada roda
+        assert_eq!(decidir_confirmacao(abrir, None), (abrir, None));
+        // cancelar fecha e não roda nada
+        assert_eq!(decidir_confirmacao(abrir, Some(false)), (None, None));
+        // só o "Continuar" devolve a ação para executar
+        assert_eq!(
+            decidir_confirmacao(abrir, Some(true)),
+            (None, Some(Acao::LimparDns))
+        );
+        assert_eq!(decidir_confirmacao(None, Some(true)), (None, None));
+    }
+
+    #[test]
+    fn toda_acao_do_item_vira_verbete_do_helper() {
+        // cada ação que Saúde/Otimização podem trazer tem botão, explicação e verbete do helper
+        for acao in [
+            Acao::Swappiness(10),
+            Acao::Trim,
+            Acao::LimparCachePacotes,
+            Acao::LimparDns,
+            Acao::LimparTemporarios,
+            Acao::DestravarImpressao,
+        ] {
+            assert!(!acao.rotulo().is_empty());
+            assert!(acao.confirmacao().len() > 40, "explicação curta demais");
+            assert!(!acao.feito().is_empty());
+            let args = dp_platform::linux::comando_privilegiado(acao);
+            assert!(!args.is_empty() && !args[0].starts_with('-'));
         }
     }
 }

@@ -105,11 +105,10 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 **Incompleto (Linux)**
 
 - **Botões *Instalar* e *Desfazer* não foram validados com a senha de verdade** — o defeito da v0.2.1 foi corrigido na 0.2.2, mas ninguém ainda clicou e viu instalar. É a pendência mais importante.
-- *Otimização* só **mede** (tempo de boot, programas da sessão, perfil de energia, swappiness, cache do usuário); não aplica nada.
-- *Saúde* não tem a área de "Reparos" que existe no Windows.
-- Limpeza só mede o tamanho do cache; não limpa.
-- O helper aceita `remover` e `trim`, mas a janela não tem botão para eles.
-- A dica de swappiness promete uma ação que não existe.
+- **Na 0.3.0 (no `main`, ainda sem release) o Linux passou a ter reparos e otimizações que o app faz** **[conferido — código e testes; não validado em uso]**: um item de Saúde/Otimização traz uma `Acao` (`dp-core`), a janela mostra o botão do item selecionado, abre um diálogo de confirmação e só então chama o helper (`comando_privilegiado` em `dp-platform/src/linux/mod.rs`), que pede a senha. Saúde tem 17 verificações (entrou *Impressão* e *Arquivos temporários*) e Otimização 7 itens (*TRIM do SSD agora*, *Cache de pacotes (apt)*). A regra é a do Windows: item em OK não oferece reparo ([D-23](DECISIONS.md#d-23)). A linha de comando continua somente leitura.
+- **Nada disso foi testado com a senha de verdade**, nem a fila de impressão parada (linha do `lpstat` **[hipótese]**).
+- Continuam só medindo, por decisão do mantenedor: programas da sessão, perfil de energia, `~/.cache`, revisões de snap, relógio, `autoremove`.
+- O helper aceita `remover`, mas a janela não tem botão para ele (só pelo *Desfazer*).
 
 **Incompleto (geral):** Windows em Rust (não começado); macOS (não começado).
 
@@ -122,8 +121,8 @@ As 21 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 ## 9. Próximas etapas (na ordem combinada com o mantenedor)
 
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), com o texto de notas e título em `release-linux.yml`.
-2. **Validar o Linux 0.2.2 em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer*. **Etapa atual.**
-3. **Fechar o que falta no Linux (0.3.0)** — decidido com o mantenedor em 11/12/2026, em três PRs: (1) ações novas no helper (`swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`); (2) SMART real pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22)); (3) a janela chama as ações com confirmação (Otimização que aplica) e a área de Reparos da Saúde.
+2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026**, em três PRs: (1) ações novas no helper (`swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, PR #16); (2) SMART real pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22), PR #17); (3) os itens com ação, o botão e o diálogo de confirmação na janela ([D-23](DECISIONS.md#d-23)). **Falta publicar a `linux-v0.3.0`.**
+3. **Validar o Linux 0.3.0 em uso** (o mantenedor só testa quando estiver tudo finalizado): menu lateral clicável, instalar com a senha, *Atualizar firmware*, *Desfazer* e os seis reparos/otimizações.
 4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform` — `tests/test_integridade.py` é a especificação. O mantenedor pediu para **esperar o comando dele** antes de começar.
 5. macOS.
 

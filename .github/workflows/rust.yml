@@ -40,7 +40,7 @@ jobs:
         run: |
           ./target/release/driverprecision --version
           ./target/release/driverprecision saude
-          ./target/release/driverprecision saude --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r["resultados"]) == 15, r'
+          ./target/release/driverprecision saude --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert len(r["resultados"]) == 17, r'
       - name: Páginas Drivers, Jogos e Otimização no runner
         run: |
           ./target/release/driverprecision drivers
@@ -48,7 +48,7 @@ jobs:
           ./target/release/driverprecision otimiza
           ./target/release/driverprecision drivers --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 2'
           ./target/release/driverprecision jogos --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 1'
-          ./target/release/driverprecision otimiza --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 5'
+          ./target/release/driverprecision otimiza --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)["resultados"]) == 7'
       - name: Ações do helper são validadas sem executar nada (pkexec não roda no CI)
         run: |
           ./target/release/driverprecision-priv ajuda | head -n 1

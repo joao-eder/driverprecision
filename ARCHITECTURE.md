@@ -96,9 +96,9 @@ Workspace em `linux/Cargo.toml` (versão única `0.2.2`, herdada por todos; `res
 
 | Crate | Arquivos | Responsabilidade | O que não faz |
 |---|---|---|---|
-| `dp-core` | `lib.rs` (223) | `Nivel`, `Resultado`, `Relatorio` e regras puras (limiar de espaço em disco, de memória, saúde e ciclos de bateria). | Nenhuma chamada de sistema; não depende de `dp-platform`. |
-| `dp-platform` | `lib.rs` (242), `linux/mod.rs` (148), `linux/checks.rs` (2.263), `linux/paginas.rs` (703) | A trait `Fonte` e o Linux sobre ela: as 15 verificações de Saúde (o SMART, desde a 0.3.0, pelo udisks2 — [D-22](DECISIONS.md#d-22)) e os coletores de Drivers, Jogos e Otimização. | Nada de interface; nada com privilégio. |
-| `driverprecision` | `main.rs` (88), `gui.rs` (1.055) | O binário do usuário: a janela (`egui`) e a linha de comando, os dois sobre os mesmos coletores. | Regras e ações privilegiadas. |
+| `dp-core` | `lib.rs` (352) | `Nivel`, `Resultado`, `Acao`, `Relatorio` e regras puras (limiar de espaço em disco, de memória, saúde e ciclos de bateria). `Acao` é a lista fechada do que o app sabe fazer por um item, com o texto do botão, da confirmação e da mensagem de sucesso. | Nenhuma chamada de sistema; não depende de `dp-platform`. |
+| `dp-platform` | `lib.rs` (242), `linux/mod.rs` (212), `linux/checks.rs` (2.703), `linux/paginas.rs` (933) | A trait `Fonte` e o Linux sobre ela: as 17 verificações de Saúde (o SMART, desde a 0.3.0, pelo udisks2 — [D-22](DECISIONS.md#d-22)), os 7 itens de Otimização e os coletores de Drivers e Jogos. `comando_privilegiado(Acao)` é a única tradução de ação para verbete do helper. | Nada de interface; nada com privilégio. |
+| `driverprecision` | `main.rs` (95), `gui.rs` (1.193) | O binário do usuário: a janela (`egui`) e a linha de comando (somente leitura), os dois sobre os mesmos coletores. Na janela, o botão do item com ação abre o diálogo de confirmação antes de chamar o helper. | Regras e ações privilegiadas. |
 | `dp-priv` | `main.rs` (1.740) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações: pacotes do `apt-get`, firmware (`fwupdmgr`), TRIM (`fstrim`), swappiness (`sysctl` + arquivo em `/etc/sysctl.d`), limpeza do cache do apt, do cache DNS e dos temporários, e destravamento de impressão (CUPS), com registro para desfazer; a parte que decide é testada com um executor falso. | Qualquer coisa fora da lista fechada. |
 
 ### 3.2 A trait `Fonte` — o ponto de teste [conferido]
@@ -155,6 +155,21 @@ driverprecision-priv (dp-priv)
    sysctl -q -p /etc/sysctl.d/99-driverprecision.conf  │  apt-get clean
    resolvectl flush-caches  │  systemd-tmpfiles --clean  │  cancel ID... + cupsenable NOME...
 ```
+
+Os itens de Saúde e de Otimização que têm o que fazer trazem uma `Acao`. O caminho dela na janela:
+
+```
+Resultado.acao: Option<Acao>  (dp-core)
+        │  botão azul com acao.rotulo(), só para o item selecionado   (gui.rs)
+        ▼
+diálogo "Confirmar ação": acao.confirmacao() → Cancelar fecha | Continuar segue
+        ▼  decidir_confirmacao() — função pura, testada
+dp_platform::linux::comando_privilegiado(acao) → ["trim"] | ["swappiness", "10"] | ["apt-limpar"] | …
+        ▼
+executar(args, acao.feito()) → pkexec → helper
+```
+
+A janela não sabe nenhum comando do sistema: só o enum. Um verbete novo exige uma variante nova em `Acao`, a tradução em `comando_privilegiado` e o caso em `atender` (helper) — os três conferidos por teste. A linha de comando não executa `Acao`: só imprime que ela existe na janela.
 
 Intenção do desenho: a janela e a linha de comando **nunca** têm privilégio; só o helper tem, e ele só aceita a lista fechada. O plano de desfazer inverte `instalar` ↔ `remover` em ordem inversa do registro e devolve o swappiness ao valor anterior (removendo o arquivo do DriverPrecision); firmware, TRIM e as limpezas não têm reverso. **Sem registro, nada executa** — em todas as ações. A ação que o programa chamado recusou (código de saída diferente de zero) sai do registro; se o processo morrer no meio, a entrada fica. O *Desfazer* tira do registro o que desfez e deixa nele só a etapa que falhou.
 
