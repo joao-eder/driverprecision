@@ -57,7 +57,7 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 5. **10/12/2026 — backup completo, auditoria e documentação** (estes documentos). A auditoria achou defeitos no helper privilegiado do Linux.
 6. **10/12/2026 — correção do helper privilegiado e linux-v0.2.2** (PR #14): verbos do `apt-get`, desfazer, registro antes de executar em todas as ações e data legível; caminho feliz testado com executor falso; texto de notas e título das releases Linux corrigido no workflow (o título da própria `linux-v0.2.2` saiu sem o número e foi corrigido à mão; o workflow, no PR #15).
 7. **11/12/2026 — linux-v0.3.0** (PR #16 a #19): ações novas no helper, SMART pelo udisks2 ([D-22](DECISIONS.md#d-22)), itens com ação e diálogo de confirmação ([D-23](DECISIONS.md#d-23)). O mantenedor testou e relatou botões difíceis de clicar e uma tela *Otimização* que só verificava.
-8. **11/12/2026 — linux-v0.4.0: a janela refeita no modelo do Windows** ([D-24](DECISIONS.md#d-24)): caixinhas e barra de seleção, *Aplicar* em lote com uma senha, os 8 ajustes da Otimização, *Desfazer* por ajuste, área *Reparos* na Saúde, categorias sem colapso, botões sempre no lugar e redesenho a cada mudança de estado.
+8. **11/12/2026 — linux-v0.4.0: a janela refeita no modelo do Windows** (PR #20; [D-24](DECISIONS.md#d-24)): caixinhas e barra de seleção, *Aplicar* em lote com uma senha, os 8 ajustes da Otimização, *Desfazer* por ajuste, área *Reparos* na Saúde, categorias sem colapso, botões sempre no lugar e redesenho a cada mudança de estado.
 
 O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
 
