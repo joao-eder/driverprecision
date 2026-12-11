@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Confere, sem tocar no sistema, o comportamento do helper privilegiado (crate dp-priv).
 # Foi escrito para reproduzir o defeito da versão 0.2.1 (../../TROUBLESHOOTING.md) e passou a
-# servir de conferência da correção da 0.2.2: cada passo mostra o que era esperado, e o último
-# passo (10) compara o resultado com o esperado e faz o script sair com erro se algo divergir.
+# servir de conferência da correção da 0.2.2 e das ações novas da 0.3.0: cada passo mostra o que
+# era esperado, e o último passo (13) compara o resultado com o esperado e faz o script sair com
+# erro se algo divergir.
 #
-# Copia o fonte do crate para uma pasta temporária, troca SÓ o caminho do registro
-# (/var/lib/driverprecision/acoes.json -> arquivo temporário) e põe apt-get, fwupdmgr e
-# fstrim FALSOS no PATH: eles apenas anotam os argumentos recebidos. O binário de teste roda
-# sem root.
+# Copia o fonte do crate para uma pasta temporária e troca SÓ os caminhos do sistema (registro
+# em /var/lib, arquivos do sysctl e o swappiness em /proc) por arquivos temporários. Põe FALSOS
+# no PATH: apt-get, fwupdmgr, fstrim, resolvectl, systemd-tmpfiles, lpstat, cancel, cupsenable e
+# sysctl apenas anotam os argumentos recebidos (o sysctl falso, como o kernel, grava o valor no
+# arquivo que faz papel de /proc/sys/vm/swappiness). O binário de teste roda sem root.
 #
-# Os passos 5 e 6 usam o apt-get REAL, mas em modo simulação (-s): um wrapper acrescenta o -s,
-# então o apt só calcula o que faria — não instala nem remove nada e não precisa de root.
+# Os passos 5, 6 e 12 usam o apt-get REAL, mas em modo simulação (-s): um wrapper acrescenta o
+# -s, então o apt só calcula o que faria — não instala nem remove nada e não precisa de root.
 #
 # Uso: bash ferramentas/reproducao_dp_priv.sh [pasta linux/ do repositório] [pasta temporária]
 set -u
@@ -20,12 +22,13 @@ T="${2:-/tmp/driverprecision-priv-teste}"
 ORIG="$L/crates/dp-priv/src/main.rs"
 
 [ -f "$ORIG" ] || { echo "não achei $ORIG" >&2; exit 2; }
-rm -rf "$T"; mkdir -p "$T/src" "$T/fake"
+rm -rf "$T"; mkdir -p "$T/src" "$T/fake" "$T/sistema/etc-sysctl.d" "$T/sistema/lib-sysctl.d"
 cp "$ORIG" "$T/src/main.rs"
-cat > "$T/Cargo.toml" <<'EOF'
+V="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$L/Cargo.toml" | head -n 1)"
+cat > "$T/Cargo.toml" <<EOF
 [package]
 name = "dp-priv"
-version = "0.2.2"
+version = "${V:-0}"
 edition = "2021"
 [[bin]]
 name = "driverprecision-priv"
@@ -36,10 +39,38 @@ serde_json = "1"
 # mesma versão do Cargo.lock do workspace
 libc = "0.2"
 EOF
-for b in apt-get fwupdmgr fstrim; do
+for b in apt-get fwupdmgr fstrim resolvectl systemd-tmpfiles cancel cupsenable; do
   printf '#!/bin/sh\necho "$(basename "$0") $*" >> %s/chamadas.log\nexit 0\n' "$T" > "$T/fake/$b"
   chmod +x "$T/fake/$b"
 done
+# lpstat falso: com DP_FILA_PARADA lista uma impressora parada (EPSON) e os trabalhos; com
+# DP_LPSTAT_FALHA responde como o lpstat real quando o CUPS não está rodando.
+cat > "$T/fake/lpstat" <<EOF
+#!/bin/sh
+echo "lpstat \$*" >> $T/chamadas.log
+if [ "\${DP_LPSTAT_FALHA:-}" = 1 ]; then echo "lpstat: Scheduler is not running." >&2; exit 1; fi
+if [ "\${DP_FILA_PARADA:-}" = 1 ]; then
+  case "\$1" in
+    -p) printf 'printer EPSON_L3250 disabled since Fri Dec 11 08:15:02 2026 -\n\tFilter failed\nprinter HP_M1536 is idle.  enabled since Fri Dec 11 08:14:58 2026\n' ;;
+    -W) printf 'EPSON_L3250-12   joao   2048   Fri Dec 11 08:15:02 2026\nHP_M1536-7   maria   1024   Fri Dec 11 08:16:02 2026\n' ;;
+  esac
+fi
+exit 0
+EOF
+# sysctl falso: -p ARQUIVO aplica o valor do arquivo; -w vm.swappiness=N grava N. Com
+# DP_SYSCTL_FALHA falha, como acontece onde o valor não pode ser alterado.
+cat > "$T/fake/sysctl" <<EOF
+#!/bin/sh
+echo "sysctl \$*" >> $T/chamadas.log
+if [ "\${DP_SYSCTL_FALHA:-}" = 1 ]; then echo "sysctl: permission denied on key 'vm.swappiness'" >&2; exit 255; fi
+case "\$*" in
+  "-q -p "*) v=\$(sed -n 's/^vm.swappiness = //p' "\$3") ;;
+  "-q -w vm.swappiness="*) v=\${3#vm.swappiness=} ;;
+esac
+[ -n "\$v" ] && echo "\$v" > "$T/sistema/proc-swappiness"
+exit 0
+EOF
+chmod +x "$T/fake/lpstat" "$T/fake/sysctl"
 BIN="$T/target/debug/driverprecision-priv"
 compilar() {
   (cd "$T" && CARGO_TARGET_DIR="$T/target" cargo build -q --offline 2>/dev/null) \
@@ -61,7 +92,15 @@ compilar || { echo "build falhou" >&2; exit 1; }
 
 CAMINHO="$T/acoes.json"
 sed -i 's#const REGISTRO: &str = "/var/lib/driverprecision/acoes.json";#const REGISTRO: \&str = "'"$CAMINHO"'";#' "$T/src/main.rs"
-echo "## diff contra o original (deve diferir só o caminho do registro):"
+# Os caminhos do sistema só aparecem no fonte nas linhas `const ...`.
+sed -i -E "/^const /{
+  s#/etc/sysctl\.conf#$T/sistema/sysctl.conf#g
+  s#/etc/sysctl\.d#$T/sistema/etc-sysctl.d#g
+  s#/run/sysctl\.d#$T/sistema/run-sysctl.d#g
+  s#/usr/lib/sysctl\.d#$T/sistema/lib-sysctl.d#g
+  s#/proc/sys/vm/swappiness#$T/sistema/proc-swappiness#g
+}" "$T/src/main.rs"
+echo "## diff contra o original (deve diferir só nos caminhos do sistema):"
 diff "$ORIG" "$T/src/main.rs"
 compilar_com "$CAMINHO" || { echo "build falhou (ou o binário não trouxe o caminho $CAMINHO)" >&2; exit 1; }
 export PATH="$T/fake:$PATH"
@@ -101,19 +140,75 @@ else
   echo "registro depois do desfazer:"; cat "$CAMINHO"; cp "$CAMINHO" "$T/registro.6d.json"
 fi
 
+# ---------------------------------------------------------------- -- ações novas da 0.3.0 (tudo com programas falsos)
+SISTEMA="$T/sistema"; ARQ="$SISTEMA/etc-sysctl.d/99-driverprecision.conf"
+echo 60 > "$SISTEMA/proc-swappiness"
+
+: > "$T/chamadas.log"
+echo; echo "## 7) limpezas  (esperado: apt-get clean; resolvectl flush-caches; systemd-tmpfiles --clean)"
+"$BIN" apt-limpar; R7a=$?; echo "rc=$R7a"
+"$BIN" dns-limpar; R7b=$?; echo "rc=$R7b"
+"$BIN" tmp-limpar; R7c=$?; echo "rc=$R7c"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.7.log"
+
+: > "$T/chamadas.log"
+echo; echo "## 8a) impressão sem fila parada  (esperado: 'nenhuma impressora está parada; nada a fazer')"
+"$BIN" impressao-destravar; R8a=$?; echo "rc=$R8a"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.8a.log"
+: > "$T/chamadas.log"
+echo; echo "## 8b) impressora EPSON parada com um trabalho preso  (esperado: cancel EPSON_L3250-12; cupsenable EPSON_L3250; o trabalho da HP fica)"
+DP_FILA_PARADA=1 "$BIN" impressao-destravar; R8b=$?; echo "rc=$R8b"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.8b.log"
+: > "$T/chamadas.log"
+echo; echo "## 8c) CUPS fora do ar  (esperado: recusar, código 1; só a primeira consulta)"
+DP_LPSTAT_FALHA=1 "$BIN" impressao-destravar; R8c=$?; echo "rc=$R8c"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.8c.log"
+
+: > "$T/chamadas.log"
+echo; echo "## 9a) swappiness 10 com o /etc/sysctl.conf definindo o valor  (esperado: recusar, código 1; nada alterado)"
+printf 'vm.swappiness=30\n' > "$SISTEMA/sysctl.conf"
+"$BIN" swappiness 10; R9a=$?; echo "rc=$R9a"
+echo "chamadas (esperado: nenhuma):"; cat "$T/chamadas.log"
+echo "## 9b) o sysctl falha ao aplicar  (esperado: código 255; arquivo removido; nada no registro)"
+: > "$T/chamadas.log"
+printf '# vm.swappiness = 30\n' > "$SISTEMA/sysctl.conf"
+DP_SYSCTL_FALHA=1 "$BIN" swappiness 10; R9b=$?; echo "rc=$R9b"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9b.log"
+echo "arquivo (esperado: não existe):"; ls "$ARQ" 2>&1; cp "$CAMINHO" "$T/registro.9b.json"
+echo "## 9c) swappiness 10  (esperado: sysctl -q -p ARQUIVO; arquivo com 'vm.swappiness = 10'; valor 60 → 10; anterior 60 no registro)"
+: > "$T/chamadas.log"
+"$BIN" swappiness 10; R9c=$?; echo "rc=$R9c"
+echo "chamadas:"; cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9c.log"
+echo "arquivo:"; cat "$ARQ"; cp "$ARQ" "$T/arquivo.9.conf"
+VALOR9="$(cat "$SISTEMA/proc-swappiness")"; echo "valor agora: $VALOR9"
+cat "$CAMINHO"; cp "$CAMINHO" "$T/registro.9.json"
+echo "## 9d) de novo, já em 10  (esperado: 'o swappiness já está em 10; nada a fazer'; nenhuma chamada)"
+: > "$T/chamadas.log"
+"$BIN" swappiness 10; R9d=$?; echo "rc=$R9d"; cat "$T/chamadas.log"
+echo "## 9e) valor fora do formato  (esperado: código 2 e a linha de uso)"
+"$BIN" swappiness 101; R9e=$?; echo "rc=$R9e"
+echo "## 9f) desfazer  (esperado: sysctl -q -w vm.swappiness=60; arquivo removido; valor 60; registro zerado)"
+: > "$T/chamadas.log"
+"$BIN" desfazer; R9f=$?; echo "rc=$R9f"
+cat "$T/chamadas.log"; cp "$T/chamadas.log" "$T/chamadas.9f.log"
+ls "$ARQ" 2>&1; VALOR9F="$(cat "$SISTEMA/proc-swappiness")"; echo "valor agora: $VALOR9F"
+cat "$CAMINHO"; cp "$CAMINHO" "$T/registro.9f.json"
+
 # Daqui em diante o registro é impossível: onde o helper criaria a pasta existe um arquivo comum.
-: > "$T/chamadas.log"; rm -f "$CAMINHO"; printf 'arquivo' > "$T/bloq"
+: > "$T/chamadas.log"; rm -f "$CAMINHO" "$ARQ"; echo 60 > "$SISTEMA/proc-swappiness"; printf 'arquivo' > "$T/bloq"
 sed -i 's#/acoes.json";#/bloq/acoes.json";#' "$T/src/main.rs"
 compilar_com "$T/bloq/acoes.json" || { echo "build falhou (ou o binário não trouxe o caminho bloqueado)" >&2; exit 1; }
 
-echo; echo "## 7) registro impossível (o caminho é um arquivo): instalar  (esperado: recusar)"
-"$BIN" instalar mangohud; R7a=$?; echo "rc=$R7a"
-echo; echo "## 8) registro impossível: firmware e trim  (esperado: recusar)"
-"$BIN" firmware; R8a=$?; echo "rc=$R8a"
-"$BIN" trim; R8b=$?; echo "rc=$R8b"
-echo "chamadas feitas mesmo sem conseguir registrar:"; cat "$T/chamadas.log"; echo "(fim)"
+echo; echo "## 10) registro impossível (o caminho é um arquivo): instalar  (esperado: recusar)"
+"$BIN" instalar mangohud; R10=$?; echo "rc=$R10"
+echo; echo "## 11) registro impossível: as demais ações  (esperado: todas recusadas com código 1; nenhuma chamada além das leituras do CUPS)"
+R11=""; for a in "firmware" "trim" "apt-limpar" "dns-limpar" "tmp-limpar" "impressao-destravar" "swappiness 10"; do
+  DP_FILA_PARADA=1 "$BIN" $a; c=$?; R11="$R11 $c"; echo "   $a → rc=$c"
+done
+echo "chamadas feitas mesmo sem conseguir registrar:"; cat "$T/chamadas.log"; echo "(fim)"; cp "$T/chamadas.log" "$T/chamadas.10-11.log"
+echo "arquivo de sysctl (esperado: não existe):"; ls "$ARQ" 2>&1
 
-echo; echo "## 9) o apt-get real, em simulação (-s, não altera nada), com cada verbo (por que os verbos em português falham):"
+echo; echo "## 12) o apt-get real, em simulação (-s, não altera nada), com cada verbo (por que os verbos em português falham):"
 A=$(command -v -p apt-get)
 for v in instalar remover install remove; do
   echo "--- $ $A $v -s -y -- pacote-inexistente-xyz"
@@ -130,7 +225,8 @@ confere() {  # confere "<o que>" "<esperado>" "<obtido>"
   else echo "   FALHA  $1: esperado [$2], obtido [$3]"; falhas=$((falhas + 1)); fi
 }
 vazio() { tr -d '[:space:]' < "$1"; }
-echo; echo "## 10) conferência"
+existe() { [ -e "$1" ] && echo sim || echo não; }
+echo; echo "## 13) conferência"
 confere "passos 1 a 3: chamadas feitas ao apt" \
 "apt-get install -y -- mangohud
 apt-get remove -y -- mangohud" "$(cat "$T/chamadas.1-3.log")"
@@ -147,12 +243,49 @@ if [ -n "$P" ]; then
   confere "passo 6 (apt real, desfazer): código de saída" 0 "$R6b"
   confere "passo 6 (apt real, desfazer): registro zerado" "[]" "$(vazio "$T/registro.6d.json")"
 fi
-confere "passo 7 (sem registro, instalar): recusado" 1 "$R7a"
-confere "passo 8 (sem registro, firmware): recusado" 1 "$R8a"
-confere "passo 8 (sem registro, trim): recusado" 1 "$R8b"
-confere "passos 7 e 8: nenhuma chamada feita sem registro" "" "$(cat "$T/chamadas.log")"
-confere "fonte testado = original, salvo o caminho do registro" "" \
-  "$(diff <(grep -v '^const REGISTRO:' "$ORIG") <(grep -v '^const REGISTRO:' "$T/src/main.rs"))"
+confere "passo 7 (limpezas): códigos de saída" "0 0 0" "$R7a $R7b $R7c"
+confere "passo 7 (limpezas): chamadas" \
+"apt-get clean
+resolvectl flush-caches
+systemd-tmpfiles --clean" "$(cat "$T/chamadas.7.log")"
+confere "passo 8a (sem fila parada): código de saída" 0 "$R8a"
+confere "passo 8a (sem fila parada): só a consulta das impressoras, nada é alterado" \
+"lpstat -p" "$(cat "$T/chamadas.8a.log")"
+confere "passo 8b (fila parada): código de saída" 0 "$R8b"
+confere "passo 8b (fila parada): cancela o trabalho preso e religa a fila parada" \
+"lpstat -p
+lpstat -W not-completed -o
+cancel EPSON_L3250-12
+cupsenable EPSON_L3250" "$(cat "$T/chamadas.8b.log")"
+confere "passo 8c (CUPS fora do ar): recusado" 1 "$R8c"
+confere "passo 8c (CUPS fora do ar): para na primeira consulta" "lpstat -p" "$(cat "$T/chamadas.8c.log")"
+confere "passo 9a (valor definido no sysctl.conf): recusado" 1 "$R9a"
+confere "passo 9b (sysctl falha): código repassado" 255 "$R9b"
+confere "passo 9b (sysctl falha): só a chamada do sysctl" "sysctl -q -p $ARQ" "$(cat "$T/chamadas.9b.log")"
+confere "passo 9b (sysctl falha): arquivo não fica" "não" "$(existe "$ARQ")"
+confere "passo 9b (sysctl falha): swappiness não fica no registro" "0" \
+  "$(grep -c '"acao": "swappiness"' "$T/registro.9b.json")"
+confere "passo 9c (swappiness): código de saída" 0 "$R9c"
+confere "passo 9c (swappiness): chamada" "sysctl -q -p $ARQ" "$(cat "$T/chamadas.9c.log")"
+confere "passo 9c (swappiness): última linha do arquivo" "vm.swappiness = 10" "$(tail -n 1 "$T/arquivo.9.conf")"
+confere "passo 9c (swappiness): uma única linha além dos comentários" "1" "$(grep -vc '^#' "$T/arquivo.9.conf")"
+confere "passo 9c (swappiness): valor aplicado" 10 "$VALOR9"
+confere "passo 9c (swappiness): valor anterior (60) no registro" "1" "$(grep -c '"valor_anterior": 60' "$T/registro.9.json")"
+confere "passo 9d (já em 10): código de saída" 0 "$R9d"
+confere "passo 9e (valor inválido): recusado" 2 "$R9e"
+confere "passo 9f (desfazer): código de saída" 0 "$R9f"
+confere "passo 9f (desfazer): chamada" "sysctl -q -w vm.swappiness=60" "$(cat "$T/chamadas.9f.log")"
+confere "passo 9f (desfazer): arquivo removido" "não" "$(existe "$ARQ")"
+confere "passo 9f (desfazer): valor devolvido" 60 "$VALOR9F"
+confere "passo 9f (desfazer): registro zerado (o desfazer limpa também o histórico das limpezas)" "[]" "$(vazio "$T/registro.9f.json")"
+confere "passo 10 (sem registro, instalar): recusado" 1 "$R10"
+confere "passo 11 (sem registro): todas as ações recusadas com código 1" " 1 1 1 1 1 1 1" "$R11"
+confere "passos 10 e 11: sem registro nenhuma chamada além das leituras do CUPS" \
+"lpstat -p
+lpstat -W not-completed -o" "$(cat "$T/chamadas.10-11.log")"
+confere "passo 11 (sem registro): arquivo de swappiness não é gravado" "não" "$(existe "$ARQ")"
+confere "fonte testado = original, salvo os caminhos do sistema" "" \
+  "$(diff <(grep -v '^const ' "$ORIG") <(grep -v '^const ' "$T/src/main.rs"))"
 echo
 if [ "$falhas" -eq 0 ]; then echo "CONFERÊNCIA OK: todos os passos bateram com o esperado"
 else echo "CONFERÊNCIA COM $falhas FALHA(S)"; exit 1; fi

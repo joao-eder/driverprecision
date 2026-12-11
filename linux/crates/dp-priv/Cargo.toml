@@ -1,6 +1,6 @@
 [package]
 name = "dp-priv"
-description = "O único pedaço do DriverPrecision que roda com privilégio: instala/remove pacotes e atualiza firmware, sempre com registro para desfazer"
+description = "O único pedaço do DriverPrecision que roda com privilégio: instala/remove pacotes, atualiza firmware, ajusta o swappiness e faz as limpezas, sempre com registro para desfazer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

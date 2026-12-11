@@ -25,12 +25,14 @@ cargo test                               # 49 testes: regras, parsers, cada veri
 A **leitura é sempre livre**. O que muda o sistema vai pelo binário privilegiado
 `driverprecision-priv` (crate `dp-priv`), que a janela chama por `pkexec` — o polkit pede a senha
 do usuário (política `pacote/com.driverprecision.policy`). O helper aceita uma lista fechada de
-ações (`instalar`, `remover`, `firmware`, `trim`, `desfazer`), valida os nomes de pacote (sem
+ações (`instalar`, `remover`, `firmware`, `trim`, `swappiness`, `apt-limpar`, `dns-limpar`,
+`tmp-limpar`, `impressao-destravar`, `desfazer`), valida os nomes de pacote (sem
 shell, sem opções), e **registra toda ação em `/var/lib/driverprecision/acoes.json` antes de
-executar**: se não conseguiu registrar, não executa — vale para as cinco ações. Se o programa chamado
+executar**: se não conseguiu registrar, não executa — vale para todas as ações. Se o programa chamado
 devolver erro (pacote inexistente, sem rede…), a entrada é tirada do registro: nada foi feito, não há
-o que desfazer. O botão **Desfazer** reverte na ordem inversa (instalar vira remover, e vice-versa),
-uma única vez; o que foi desfeito sai do registro e a etapa que falha fica nele, para a próxima
+o que desfazer. O botão **Desfazer** reverte na ordem inversa (instalar vira remover, e vice-versa;
+o swappiness volta ao valor anterior e o arquivo `/etc/sysctl.d/99-driverprecision.conf` é
+removido), uma única vez; o que foi desfeito sai do registro e a etapa que falha fica nele, para a próxima
 tentativa repetir só ela.
 
 ### O defeito da 0.2.1 nos botões *Instalar* e *Desfazer* (corrigido na 0.2.2)
@@ -80,7 +82,7 @@ release `linux-vX.Y.Z` do GitHub quando a versão do `Cargo.toml` ainda não tem
 | `dp-core` | Níveis (`Ok`…`Atencao`), `Resultado`, `Relatorio` e as regras puras (quanto de disco livre é aviso, saúde da bateria…) | nenhuma chamada de sistema |
 | `dp-platform` | A trait `Fonte` (arquivo, listagem, comando sem shell com timeout, espaço em disco) e o Linux sobre ela: Saúde, Drivers, Jogos, Otimização | nada de interface |
 | `driverprecision` | O binário: a janela (`egui`/`eframe`) e a linha de comando, os dois sobre os mesmos coletores | regras e ações privilegiadas |
-| `dp-priv` | O único pedaço que roda com privilégio (`driverprecision-priv`, via pkexec): apt/fwupd/fstrim com registro para desfazer | qualquer coisa além da lista fechada de ações |
+| `dp-priv` | O único pedaço que roda com privilégio (`driverprecision-priv`, via pkexec): pacotes do apt, firmware, TRIM, swappiness e as limpezas (cache do apt, DNS, temporários, fila de impressão), com registro para desfazer | qualquer coisa além da lista fechada de ações |
 
 Toda leitura passa por `Fonte`: os testes usam uma fonte falsa com as saídas reais das ferramentas
 (`lsblk`, `systemctl`, `pro security-status`, `ubuntu-drivers devices`…), então cada verificação é

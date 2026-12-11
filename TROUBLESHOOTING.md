@@ -62,16 +62,17 @@ sudo apt remove  <pacote>
 
 **O que a correção não muda:** o CI continua sem executar o `pkexec`. A janela chamando o helper com a senha de verdade é a validação em uso do mantenedor — até esta data, não registrada.
 
-**Como reproduzir** — **[conferido]**, sem root e sem tocar no sistema (usa `apt-get`, `fwupdmgr` e `fstrim` falsos):
+**Como reproduzir** — **[conferido]**, sem root e sem tocar no sistema (usa `apt-get`, `fwupdmgr`, `fstrim` e, desde a 0.3.0, `resolvectl`, `systemd-tmpfiles`, `lpstat`, `cancel`, `cupsenable` e `sysctl` falsos):
 
 ```bash
 bash linux/ferramentas/reproducao_dp_priv.sh     # cada passo diz o que era esperado
 ```
 
-Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acrescenta o `-s`; nada é instalado ou removido e não precisa de root): no 5, um pacote que não existe; no 6, o primeiro pacote instalado na máquina cuja remoção simulada o apt aceita. O passo 10 compara o resultado de todos os passos com o esperado e faz o script sair com código 1 se algo divergir.
+Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acrescenta o `-s`; nada é instalado ou removido e não precisa de root): no 5, um pacote que não existe; no 6, o primeiro pacote instalado na máquina cuja remoção simulada o apt aceita. O passo 13 compara o resultado de todos os passos com o esperado e faz o script sair com código 1 se algo divergir.
 
 - Na 0.2.1, o passo 1 mostra `apt-get instalar -y -- mangohud` (em vez de `install`), o passo 2 chama `instalar` de novo e mantém o registro, o passo 3 repete o plano, e nos passos de registro impossível `firmware` e `trim` rodam mesmo assim.
-- Na 0.2.2, a saída bate com o "esperado" de cada passo **[conferido em 10/12/2026, Ubuntu 24.04.5]**: `install` no passo 1, `remove` e registro `[]` no passo 2, `nada para desfazer` no passo 3, registro vazio depois da ação que o apt recusou (passo 5), data legível e registro zerado no passo 6, nenhuma chamada feita quando não há registro (passos 7 e 8), e `CONFERÊNCIA OK` com os 16 itens no passo 10.
+- Na 0.2.2, a saída bate com o "esperado" de cada passo **[conferido em 10/12/2026, Ubuntu 24.04.5]**: `install` no passo 1, `remove` e registro `[]` no passo 2, `nada para desfazer` no passo 3, registro vazio depois da ação que o apt recusou (passo 5), data legível e registro zerado no passo 6, nenhuma chamada feita quando não há registro (passos 7 e 8), e `CONFERÊNCIA OK` com os 16 itens na conferência (passo 13 no script atual).
+- **0.3.0 (ações novas do helper) [conferido em 11/12/2026, Ubuntu 24.04.5]:** além dos passos acima, o script confere as limpezas (passo 7), a impressão sem fila parada, com fila parada e com o CUPS fora do ar (passo 8), o swappiness — recusado quando `/etc/sysctl.conf` define o valor, arquivo removido quando o `sysctl` falha, aplicado, "já está", valor inválido e *Desfazer* devolvendo 60 (passo 9) — e todas as ações recusadas quando não há registro (passos 10 e 11). `CONFERÊNCIA OK` com os 42 itens do passo 13. O `lpstat` de verdade, com uma impressora parada, **não foi executado**: precisa desabilitar a fila, o que exige administrador — a leitura da saída segue o formato do fonte do CUPS 2.4.11 e está **[hipótese]** até a validação em uso.
 
 ## Linux: "o app pode aplicar por você" (swappiness) — não existe essa ação
 

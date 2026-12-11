@@ -99,7 +99,7 @@ Workspace em `linux/Cargo.toml` (versão única `0.2.2`, herdada por todos; `res
 | `dp-core` | `lib.rs` (223) | `Nivel`, `Resultado`, `Relatorio` e regras puras (limiar de espaço em disco, de memória, saúde e ciclos de bateria). | Nenhuma chamada de sistema; não depende de `dp-platform`. |
 | `dp-platform` | `lib.rs` (242), `linux/mod.rs` (148), `linux/checks.rs` (1.777), `linux/paginas.rs` (703) | A trait `Fonte` e o Linux sobre ela: as 15 verificações de Saúde e os coletores de Drivers, Jogos e Otimização. | Nada de interface; nada com privilégio. |
 | `driverprecision` | `main.rs` (88), `gui.rs` (1.055) | O binário do usuário: a janela (`egui`) e a linha de comando, os dois sobre os mesmos coletores. | Regras e ações privilegiadas. |
-| `dp-priv` | `main.rs` (621) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações sobre `apt-get`, `fwupdmgr` e `fstrim`, com registro para desfazer; a parte que decide é testada com um executor falso. | Qualquer coisa fora da lista fechada. |
+| `dp-priv` | `main.rs` (1.740) | `driverprecision-priv`: o único binário que roda com privilégio. Lista fechada de ações: pacotes do `apt-get`, firmware (`fwupdmgr`), TRIM (`fstrim`), swappiness (`sysctl` + arquivo em `/etc/sysctl.d`), limpeza do cache do apt, do cache DNS e dos temporários, e destravamento de impressão (CUPS), com registro para desfazer; a parte que decide é testada com um executor falso. | Qualquer coisa fora da lista fechada. |
 
 ### 3.2 A trait `Fonte` — o ponto de teste [conferido]
 
@@ -146,18 +146,23 @@ botão "Instalar <pacote>" / "Atualizar firmware" / "Desfazer"   (gui.rs)
 polkit: ação com.driverprecision.priv (auth_admin_keep) — senha do usuário
         ▼
 driverprecision-priv (dp-priv)
-   instalar PACOTE... │ remover PACOTE... │ firmware │ trim │ desfazer │ ajuda
+   instalar PACOTE... │ remover PACOTE... │ firmware │ trim │ swappiness VALOR │
+   apt-limpar │ dns-limpar │ tmp-limpar │ impressao-destravar │ desfazer │ ajuda
         │  valida os nomes de pacote (letras, dígitos e . + - _ :; 1 a 20 pacotes)
         │  registra a ação em /var/lib/driverprecision/acoes.json
         ▼
    apt-get install|remove -y -- PACOTE...  │  fwupdmgr update  │  fstrim -av
+   sysctl -q -p /etc/sysctl.d/99-driverprecision.conf  │  apt-get clean
+   resolvectl flush-caches  │  systemd-tmpfiles --clean  │  cancel ID... + cupsenable NOME...
 ```
 
-Intenção do desenho: a janela e a linha de comando **nunca** têm privilégio; só o helper tem, e ele só aceita a lista fechada. O plano de desfazer inverte `instalar` ↔ `remover` em ordem inversa do registro; firmware e TRIM não têm reverso. **Sem registro, nada executa** — em todas as ações. A ação que o programa chamado recusou (código de saída diferente de zero) sai do registro; se o processo morrer no meio, a entrada fica. O *Desfazer* tira do registro o que desfez e deixa nele só a etapa que falhou.
+Intenção do desenho: a janela e a linha de comando **nunca** têm privilégio; só o helper tem, e ele só aceita a lista fechada. O plano de desfazer inverte `instalar` ↔ `remover` em ordem inversa do registro e devolve o swappiness ao valor anterior (removendo o arquivo do DriverPrecision); firmware, TRIM e as limpezas não têm reverso. **Sem registro, nada executa** — em todas as ações. A ação que o programa chamado recusou (código de saída diferente de zero) sai do registro; se o processo morrer no meio, a entrada fica. O *Desfazer* tira do registro o que desfez e deixa nele só a etapa que falhou.
+
+Limites de cada ação nova (v0.3.0): `swappiness` só aceita 0 a 100 e é **recusada** quando um arquivo de sysctl aplicado depois do nosso (`/etc/sysctl.conf` ou um `.conf` de nome posterior, em `/etc`, `/run` ou `/usr/lib/sysctl.d`) já define o valor — a ordenação é comparada como texto **[hipótese: o systemd usa `strverscmp`, que só difere disso com sequências de dígitos]**; se o arquivo do DriverPrecision já existe sem entrada no registro, também recusa. `impressao-destravar` só cancela trabalhos de impressoras **paradas** (`lpstat -p` lido com `LC_ALL=C`) e só religa essas. `tmp-limpar` é o que o `systemd-tmpfiles-clean.timer` já roda todo dia. As consultas cuja saída o helper lê passam pela trait `Executor::consultar` (sempre `LC_ALL=C`); as ações que a pessoa vê passam por `Executor::rodar`.
 
 > **Histórico (achado de 10/12/2026):** a implementação de `dp-priv` na v0.2.1 **não cumpria** parte deste contrato — repassava ao `apt-get` os verbos em português, invertia a direção duas vezes no desfazer, não zerava o registro e ignorava falha de registro em `firmware`/`trim`. Corrigido na v0.2.2 **[conferido por reprodução antes e depois]**. Detalhes em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
 >
-> **Como é testado sem privilégio:** `atender(args, registro, executor)` recebe o caminho do arquivo de registro e a função que roda o programa do sistema. O binário real passa `REGISTRO` e `executar` (`apt-get`, `fwupdmgr`, `fstrim`, sem shell); os 13 testes de unidade passam arquivo temporário e um executor que só anota as chamadas. O CI roda esses testes, mas não executa o `pkexec` — a chamada pela janela, com a senha, só é validada em uso.
+> **Como é testado sem privilégio:** `atender_em(args, caminhos, executor)` recebe todos os caminhos do sistema (registro, pastas de sysctl, valor do swappiness) e um `Executor`; o binário real passa os caminhos de produção e `Real` (`Command` sem shell). Os 32 testes de unidade passam pastas temporárias e um executor que só anota as chamadas e devolve saídas gravadas. `ferramentas/reproducao_dp_priv.sh` faz o mesmo com o binário compilado e programas falsos no `PATH`. O CI roda esses testes, mas não executa o `pkexec` — a chamada pela janela, com a senha, só é validada em uso.
 
 ### 3.4 Linha de comando e empacotamento [conferido]
 
@@ -190,7 +195,7 @@ Consequências práticas desse desenho:
 | Build do `.exe` | `pyinstaller==6.11.1`, `pillow==13.0.0` e as dependências condicionais do Windows (`pefile`, `pywin32-ctypes`…), todas com hash em `requirements-build.txt` (`pip install --require-hashes`). |
 | Qualidade (CI) | `ruff==0.14.14`, `mypy==2.4.1`, `bandit==1.9.4`, `coverage==7.18.0`, `pip-audit==2.10.1` (`requirements-dev.txt`). |
 | Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `serde`/`serde_json`, `libc`. Versões exatas travadas em `linux/Cargo.lock`. |
-| Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`; opcionais: `smartctl`, `fwupdmgr`, `ubuntu-drivers`, `pro`. |
+| Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`, `sysctl`; opcionais: `smartctl`, `fwupdmgr`, `ubuntu-drivers`, `pro`, `resolvectl` (limpar o cache DNS), `systemd-tmpfiles` (limpar temporários), `lpstat`/`cancel`/`cupsenable` (destravar impressão). |
 | Sistema (Linux, para compilar a janela) | `pkg-config`, `libx11-dev`, `libxcb1-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libfontconfig1-dev`. |
 | Sistema (Windows) | PowerShell, WMI, `powercfg`, `bcdedit`, `expand.exe`, `pnputil`, `msiexec`, Windows Update (API WUA). |
 

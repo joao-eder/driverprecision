@@ -31,7 +31,7 @@ Em uma frase: o Windows está pronto e publicado; o Linux está publicado com o 
 - Linha de comando `saude | drivers | jogos | otimiza [--json]`, `--version`.
 - Toda leitura passa pela trait `Fonte` e é testada com fonte falsa.
 - Helper privilegiado (`driverprecision-priv`): instalar, remover, firmware, TRIM e desfazer, sempre com registro antes de executar; o caminho feliz é testado com um executor falso.
-- 49 testes (5 + 31 + 13), sem precisar de display nem de root.
+- 68 testes (5 + 31 + 32), sem precisar de display nem de root.
 - `.deb` com os dois binários, atalho de menu, ícones e política do polkit.
 
 **Infraestrutura** **[conferido — workflows e execuções]**
@@ -82,15 +82,15 @@ Tudo abaixo foi **executado em 10/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 | Verificação | Resultado |
 |---|---|
 | Python: `python3 -X utf8 -m unittest discover -s tests` | **129 testes, OK** — test_core 39, test_integridade 38, test_escritorio_saude 19, test_otimiza_jogos 18, test_nvidia 9, test_amd 6 |
-| Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **49 testes, 0 falhas** (5 + 31 + 13) |
-| Rust: `cargo test --workspace` com a janela (feature `gui`) | **49 testes, 0 falhas** |
-| Helper `dp-priv`: testes de unidade com executor falso | **13 testes, OK** — verbos do apt, desfazer na ordem inversa, etapa que falha no desfazer continua no registro, ação recusada pelo programa sai do registro, firmware e TRIM, recusa sem registro, injeção, registro antigo no formato `epoca:` |
+| Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **68 testes, 0 falhas** (5 + 31 + 32) — conferido em 11/12/2026 no ramo da 0.3.0 (helper); na 0.2.2 eram 49 |
+| Rust: `cargo test --workspace` com a janela (feature `gui`) | **68 testes, 0 falhas** (conferido em 11/12/2026 no ramo da 0.3.0, com o sysroot de `sysroot_gui_linux.sh`; na 0.2.2 eram 49) |
+| Helper `dp-priv`: testes de unidade com executor falso | **32 testes, OK [conferido em 11/12/2026, ramo `linux-03-priv-acoes`]** — os 13 de antes e, novos: as três limpezas (programa certo, registro, sem reverso, recusa passa o código e sai do registro), corte das ações sem reverso no registro, impressão (leitura da saída do `lpstat`, linhas fora do formato e nomes perigosos ignorados, cancela só o preso e religa só a parada, sem fila parada nada faz, CUPS fora do ar recusa, `cancel` que falha não impede de religar), swappiness (grava, aplica e o desfazer devolve; ordem no desfazer; `sysctl` recusado deixa tudo como estava; arquivo alheio sem registro recusado; sem ler o valor atual recusa; valor inválido recusa) |
 | `cargo fmt --check` | sem diferença |
 | `cargo clippy --all-targets -- -D warnings` | sem aviso |
 | Janela do Linux (binário da 0.2.2, em Wayland) | rodou até o tempo limite de 9 s sem erro na saída; `--version` responde `DriverPrecision 0.2.2`. `gui.rs` não mudou desde a 0.2.1 |
 | `driverprecision otimiza` | roda e mostra os 5 itens |
 | `linux/ferramentas/sysroot_gui_linux.sh` | sem argumentos: terminou com código 0, sysroot de 286 MB em `/tmp`, e com ele o build da janela passou e a janela abriu |
-| `linux/ferramentas/reproducao_dp_priv.sh` | **na 0.2.2, `CONFERÊNCIA OK`: os 16 itens do passo 10 batem com o esperado**, inclusive com o `apt-get` real em modo simulação (pacote inexistente recusado com registro vazio; remover `curl` aceito; data `2026-12-10T11:35:21-03:00`; instalar de volta aceito; registro `[]`). Na 0.2.1 a saída era a da auditoria (defeitos reproduzidos) |
+| `linux/ferramentas/reproducao_dp_priv.sh` | **no ramo da 0.3.0 (helper), `CONFERÊNCIA OK`: os 42 itens do passo 13 batem com o esperado [conferido em 11/12/2026, Ubuntu 24.04.5]** — inclui os passos novos 7 (limpezas), 8 (impressão) e 9 (swappiness) com programas falsos e arquivos temporários. Na 0.2.2, `CONFERÊNCIA OK`: os 16 itens do passo 10 batem com o esperado**, inclusive com o `apt-get` real em modo simulação (pacote inexistente recusado com registro vazio; remover `curl` aceito; data `2026-12-10T11:35:21-03:00`; instalar de volta aceito; registro `[]`). Na 0.2.1 a saída era a da auditoria (defeitos reproduzidos) |
 | Conteúdo do `.deb` 0.2.1 da release | dois binários, `.desktop`, ícones, política do polkit, dependências declaradas |
 | `linux/pacote.sh` com a 0.2.2 (montagem local, sem instalar) | `driverprecision_0.2.2-1_amd64.deb`, `Version: 0.2.2-1`; mesmos arquivos e dependências declaradas; o `.desktop` dentro do pacote tem a descrição nova |
 | Helper `dp-priv` 0.2.1 com ferramentas falsas | **defeitos do problema 1 reproduzidos** na auditoria (ver [TROUBLESHOOTING](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam)); ausentes na 0.2.2 |
