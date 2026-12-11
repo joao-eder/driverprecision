@@ -61,6 +61,10 @@ pub struct Resultado {
     pub detalhe: String,
     /// O que o usuário pode fazer; vazio quando não há ação.
     pub dica: String,
+    /// A manutenção que o próprio app faz por este item (sempre com a senha do usuário).
+    /// `None`: o item só informa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acao: Option<Acao>,
 }
 
 impl Resultado {
@@ -79,6 +83,86 @@ impl Resultado {
             nivel,
             detalhe: detalhe.into(),
             dica: dica.into(),
+            acao: None,
+        }
+    }
+
+    /// O mesmo resultado, com a ação que o app pode fazer por este item.
+    pub fn com_acao(mut self, acao: Acao) -> Self {
+        self.acao = Some(acao);
+        self
+    }
+}
+
+/// Manutenção que o app sabe fazer. É uma lista fechada: a interface só oferece o que está aqui, e
+/// cada plataforma decide como cada ação é executada (no Linux, pelo binário privilegiado).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Acao {
+    /// Deixa o swappiness neste valor (0 a 100).
+    Swappiness(u8),
+    /// TRIM dos SSDs agora.
+    Trim,
+    /// Apaga os pacotes que o apt já baixou (eles são baixados de novo se precisar).
+    LimparCachePacotes,
+    /// Limpa o cache DNS.
+    LimparDns,
+    /// Remove os temporários que já passaram do prazo.
+    LimparTemporarios,
+    /// Cancela os trabalhos presos e religa as impressoras paradas.
+    DestravarImpressao,
+}
+
+impl Acao {
+    /// O que o botão diz.
+    pub fn rotulo(self) -> String {
+        match self {
+            Acao::Swappiness(v) => format!("Aplicar swappiness {v}"),
+            Acao::Trim => "Fazer TRIM agora".to_string(),
+            Acao::LimparCachePacotes => "Limpar cache do apt".to_string(),
+            Acao::LimparDns => "Limpar cache DNS".to_string(),
+            Acao::LimparTemporarios => "Limpar temporários".to_string(),
+            Acao::DestravarImpressao => "Destravar impressão".to_string(),
+        }
+    }
+
+    /// O que será feito, para a pessoa confirmar antes de o app pedir a senha.
+    pub fn confirmacao(self) -> String {
+        match self {
+            Acao::Swappiness(v) => format!(
+                "O uso da swap (memória de troca em disco) vai passar a começar só quando a memória \
+                 estiver quase toda usada (swappiness {v}). Vale agora e depois de reiniciar. Não \
+                 perde nada, e dá para desfazer com o botão Desfazer."
+            ),
+            Acao::Trim => "Vai avisar ao SSD quais espaços estão livres, para ele manter a velocidade \
+                 de gravação. Leva de segundos a alguns minutos e não apaga nenhum arquivo."
+                .to_string(),
+            Acao::LimparCachePacotes => "Vai apagar os pacotes que o apt já baixou e já instalou. Nenhum \
+                 programa é removido; se algum pacote faltar, o apt baixa de novo."
+                .to_string(),
+            Acao::LimparDns => "Vai esquecer as respostas de nomes que o sistema guardou. Os sites \
+                 passam a ser consultados de novo; nada é desconfigurado."
+                .to_string(),
+            Acao::LimparTemporarios => {
+                "Vai remover dos arquivos temporários só o que já passou do prazo definido pelo \
+                 próprio sistema (em /tmp, no Ubuntu: mais de 30 dias sem uso) — a mesma limpeza que o sistema \
+                 faz sozinho todo dia."
+                    .to_string()
+            }
+            Acao::DestravarImpressao => "Vai cancelar os trabalhos presos nas impressoras paradas e \
+                 liberar essas filas de novo. Impressoras que estão funcionando não são tocadas."
+                .to_string(),
+        }
+    }
+
+    /// A mensagem quando deu certo.
+    pub fn feito(self) -> String {
+        match self {
+            Acao::Swappiness(v) => format!("swappiness agora em {v}"),
+            Acao::Trim => "TRIM do SSD executado".to_string(),
+            Acao::LimparCachePacotes => "cache do apt limpo".to_string(),
+            Acao::LimparDns => "cache DNS limpo".to_string(),
+            Acao::LimparTemporarios => "limpeza dos temporários executada".to_string(),
+            Acao::DestravarImpressao => "impressão destravada".to_string(),
         }
     }
 }
@@ -172,6 +256,51 @@ pub fn gb(bytes: u64) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn acao_tem_rotulo_confirmacao_e_mensagem_para_toda_variante() {
+        let acoes = [
+            Acao::Swappiness(10),
+            Acao::Trim,
+            Acao::LimparCachePacotes,
+            Acao::LimparDns,
+            Acao::LimparTemporarios,
+            Acao::DestravarImpressao,
+        ];
+        let mut rotulos: Vec<String> = Vec::new();
+        for a in acoes {
+            assert!(!a.confirmacao().trim().is_empty());
+            assert!(!a.feito().trim().is_empty());
+            rotulos.push(a.rotulo());
+        }
+        // botões distintos, senão a pessoa não sabe o que cada um faz
+        rotulos.sort();
+        rotulos.dedup();
+        assert_eq!(rotulos.len(), acoes.len());
+        assert_eq!(Acao::Swappiness(10).rotulo(), "Aplicar swappiness 10");
+        assert!(Acao::Swappiness(10).confirmacao().contains("desfazer"));
+        assert!(Acao::DestravarImpressao
+            .confirmacao()
+            .contains("não são tocadas"));
+    }
+
+    #[test]
+    fn resultado_nao_tem_acao_por_padrao_e_o_json_omite() {
+        let r = Resultado::novo("x", "X", "C", Nivel::Ok, "d", "");
+        assert_eq!(r.acao, None);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("acao"), "{json}");
+        let de_volta: Resultado = serde_json::from_str(&json).unwrap();
+        assert_eq!(de_volta, r);
+
+        let r = r.com_acao(Acao::LimparDns);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains("\"acao\":\"LimparDns\""), "{json}");
+        let de_volta: Resultado = serde_json::from_str(&json).unwrap();
+        assert_eq!(de_volta.acao, Some(Acao::LimparDns));
+        let json = serde_json::to_string(&r.com_acao(Acao::Swappiness(10))).unwrap();
+        assert!(json.contains("\"acao\":{\"Swappiness\":10}"), "{json}");
+    }
 
     #[test]
     fn ordem_dos_niveis() {

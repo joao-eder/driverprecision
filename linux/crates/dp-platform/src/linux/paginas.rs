@@ -1,12 +1,14 @@
 //! Dados das páginas Drivers, Jogos e Otimização: coletores (com botões de ação na GUI) e as
-//! verificações de Otimização, todas somente leitura e sempre por [`Fonte`].
+//! verificações de Otimização. Toda leitura passa por [`Fonte`]; o que a página oferece para
+//! aplicar (swappiness, TRIM agora, cache do apt) é uma [`Acao`] do item, que a janela executa
+//! pelo binário privilegiado, com a senha do usuário.
 
 use std::collections::HashSet;
 
 use super::checks;
 use super::Verificacao;
 use crate::Fonte;
-use dp_core::{Nivel, Relatorio, Resultado};
+use dp_core::{Acao, Nivel, Relatorio, Resultado};
 
 // --------------------------------------------------------------------------- Drivers e firmware
 
@@ -190,6 +192,16 @@ pub const VERIFICACOES_OTIMIZACAO: &[Verificacao] = &[
         categoria: "Memória",
     },
     Verificacao {
+        id: "trim_agora",
+        nome: "TRIM do SSD agora",
+        categoria: "Disco",
+    },
+    Verificacao {
+        id: "cache_apt",
+        nome: "Cache de pacotes (apt)",
+        categoria: "Limpeza",
+    },
+    Verificacao {
         id: "cache_usuario",
         nome: "Cache do usuário",
         categoria: "Limpeza",
@@ -238,7 +250,36 @@ fn formatar_segundos(s: f64) -> String {
     }
 }
 
-/// A página "Otimização" rodando sobre uma [`Fonte`]: tudo somente leitura.
+/// O swappiness que o app oferece aplicar quando o do sistema é maior.
+pub const SWAPPINESS_RECOMENDADO: u8 = 10;
+
+/// A ação de swappiness para um valor: só quando está acima do recomendado (abaixo dele o sistema
+/// já usa a swap menos; não é o app que vai aumentar).
+pub fn acao_swappiness(valor: u8) -> Option<Acao> {
+    (valor > SWAPPINESS_RECOMENDADO).then_some(Acao::Swappiness(SWAPPINESS_RECOMENDADO))
+}
+
+/// Uma propriedade da saída de `systemctl show -p NOME...`: "NOME=valor".
+pub fn propriedade_systemctl(saida: &str, nome: &str) -> Option<String> {
+    saida
+        .lines()
+        .filter_map(|l| l.strip_prefix(nome)?.strip_prefix('='))
+        .next()
+        .map(str::to_string)
+}
+
+/// "Mon 2026-12-07 08:17:07 -03" (data do systemd) → "2026-12-07 08:17"; fora do formato, como veio.
+pub fn data_systemctl_legivel(texto: &str) -> String {
+    let t: Vec<&str> = texto.split_whitespace().collect();
+    match t.as_slice() {
+        [_, dia, hora, ..] if dia.contains('-') && hora.contains(':') => {
+            format!("{dia} {}", &hora[..hora.len() - 3])
+        }
+        _ => texto.to_string(),
+    }
+}
+
+/// A página "Otimização" rodando sobre uma [`Fonte`]: toda leitura passa pela fonte.
 pub struct OtimizacaoLinux<F: Fonte> {
     pub fonte: F,
 }
@@ -395,23 +436,30 @@ impl<F: Fonte> OtimizacaoLinux<F> {
                 };
                 let valor = texto.trim().parse::<u8>();
                 match valor {
-                    Ok(0..=20) => Resultado::novo(
-                        ID,
-                        NOME,
-                        CAT,
-                        Nivel::Ok,
-                        format!("swappiness = {}", texto.trim()),
-                        "",
-                    ),
-                    Ok(v) => Resultado::novo(
-                        ID,
-                        NOME,
-                        CAT,
-                        Nivel::Info,
-                        format!("swappiness = {v} (o padrão do Ubuntu)"),
-                        "Com pouco uso de swap, diminuir o swappiness deixa o desktop mais solto \
-                         (o app pode aplicar por você, pedindo a senha).",
-                    ),
+                    Ok(v) if v <= SWAPPINESS_RECOMENDADO => {
+                        Resultado::novo(ID, NOME, CAT, Nivel::Ok, format!("swappiness = {v}"), "")
+                    }
+                    Ok(v) => {
+                        let r = Resultado::novo(
+                            ID,
+                            NOME,
+                            CAT,
+                            Nivel::Info,
+                            format!(
+                                "swappiness = {v}{}",
+                                if v == 60 { " (o padrão do Ubuntu)" } else { "" }
+                            ),
+                            format!(
+                                "Com swappiness menor, o sistema só usa a swap quando a memória está quase toda \
+                                 ocupada. O botão \"Aplicar swappiness {SWAPPINESS_RECOMENDADO}\" faz isso por \
+                                 você, pedindo a sua senha; dá para desfazer."
+                            ),
+                        );
+                        match acao_swappiness(v) {
+                            Some(acao) => r.com_acao(acao),
+                            None => r,
+                        }
+                    }
                     Err(_) => Resultado::novo(
                         ID,
                         NOME,
@@ -420,6 +468,97 @@ impl<F: Fonte> OtimizacaoLinux<F> {
                         "valor de swappiness ilegível",
                         "",
                     ),
+                }
+            }
+            "trim_agora" => {
+                const ID: &str = "trim_agora";
+                const NOME: &str = "TRIM do SSD agora";
+                const CAT: &str = "Disco";
+                let discos = f
+                    .comando(
+                        "lsblk",
+                        &["-D", "-l", "-n", "-o", "NAME,TYPE,SIZE,DISC-GRAN,ROTA"],
+                    )
+                    .map(|s| checks::discos_lsblk(&s.saida))
+                    .unwrap_or_default();
+                if !discos.iter().any(|(_, d)| d.ssd && !d.rotativo) {
+                    return Resultado::novo(
+                        ID,
+                        NOME,
+                        CAT,
+                        Nivel::Inaplicavel,
+                        "nenhum SSD detectado: o TRIM não se aplica",
+                        "",
+                    );
+                }
+                let estado = f
+                    .comando(
+                        "systemctl",
+                        &[
+                            "show",
+                            "fstrim.timer",
+                            "-p",
+                            "LastTriggerUSec",
+                            "-p",
+                            "ActiveState",
+                        ],
+                    )
+                    .ok()
+                    .filter(|s| !s.expirou && s.codigo == 0)
+                    .map(|s| s.saida)
+                    .unwrap_or_default();
+                let ultimo = match propriedade_systemctl(&estado, "LastTriggerUSec") {
+                    Some(v) if !v.is_empty() && v != "n/a" => {
+                        format!("último TRIM: {}", data_systemctl_legivel(&v))
+                    }
+                    _ => "sem registro do último TRIM".to_string(),
+                };
+                let (nivel, semanal, dica) = if propriedade_systemctl(&estado, "ActiveState")
+                    .as_deref()
+                    == Some("active")
+                {
+                    (
+                        Nivel::Info,
+                        "o TRIM semanal está ativo",
+                        "O botão \"Fazer TRIM agora\" repete o TRIM na hora (pede a sua senha); o \
+                             sistema já faz isto sozinho toda semana.",
+                    )
+                } else {
+                    (
+                            Nivel::Aviso,
+                            "o TRIM semanal está desativado",
+                            "Ative o TRIM semanal: `sudo systemctl enable --now fstrim.timer`. O botão \
+                             \"Fazer TRIM agora\" faz um TRIM avulso (pede a sua senha).",
+                        )
+                };
+                Resultado::novo(ID, NOME, CAT, nivel, format!("{ultimo}; {semanal}"), dica)
+                    .com_acao(Acao::Trim)
+            }
+            "cache_apt" => {
+                const ID: &str = "cache_apt";
+                const NOME: &str = "Cache de pacotes (apt)";
+                const CAT: &str = "Limpeza";
+                let tamanho = checks::tamanho_legivel(f.tamanho("/var/cache/apt/archives"));
+                if f.tamanho("/var/cache/apt/archives") >= checks::CACHE_APT_VALE_LIMPAR {
+                    Resultado::novo(
+                        ID,
+                        NOME,
+                        CAT,
+                        Nivel::Info,
+                        format!("cache do apt: {tamanho} em pacotes já baixados"),
+                        "O botão \"Limpar cache do apt\" apaga esses pacotes (pede a sua senha); nenhum \
+                         programa é removido, e o apt baixa de novo o que precisar.",
+                    )
+                    .com_acao(Acao::LimparCachePacotes)
+                } else {
+                    Resultado::novo(
+                        ID,
+                        NOME,
+                        CAT,
+                        Nivel::Ok,
+                        format!("cache do apt: {tamanho} — nada que valha limpar"),
+                        "",
+                    )
                 }
             }
             "cache_usuario" => {
@@ -500,8 +639,10 @@ mod testes {
 
     struct FonteFalsa {
         arquivos: HashMap<String, String>,
+        /// Resposta por programa ("lsblk") ou por programa e argumentos ("systemctl show").
         comandos: HashMap<String, String>,
         pastas: HashMap<String, Vec<String>>,
+        tamanhos: HashMap<String, u64>,
         home: Option<PathBuf>,
     }
 
@@ -511,6 +652,7 @@ mod testes {
                 arquivos: HashMap::new(),
                 comandos: HashMap::new(),
                 pastas: HashMap::new(),
+                tamanhos: HashMap::new(),
                 home: Some(PathBuf::from("/home/teste")),
             }
         }
@@ -556,17 +698,18 @@ mod testes {
                 .cloned()
                 .ok_or(io::Error::new(io::ErrorKind::NotFound, "não tem"))
         }
-        fn comando(&self, programa: &str, _args: &[&str]) -> io::Result<crate::Saida> {
+        fn comando(&self, programa: &str, args: &[&str]) -> io::Result<crate::Saida> {
             self.comandos
-                .get(programa)
+                .get(&format!("{programa} {}", args.join(" ")))
+                .or_else(|| self.comandos.get(programa))
                 .map(|s| crate::Saida::ok(s))
                 .ok_or(io::Error::new(io::ErrorKind::NotFound, "não tem"))
         }
         fn espaco(&self, _caminho: &str) -> io::Result<Espaco> {
             Ok(Espaco { total: 1, livre: 1 })
         }
-        fn tamanho(&self, _diretorio: &str) -> u64 {
-            0
+        fn tamanho(&self, diretorio: &str) -> u64 {
+            self.tamanhos.get(diretorio).copied().unwrap_or(0)
         }
         fn home(&self) -> Option<PathBuf> {
             self.home.clone()
@@ -642,14 +785,91 @@ mod testes {
 
     #[test]
     fn swappiness_por_faixa() {
-        let ot =
-            OtimizacaoLinux::nova(FonteFalsa::default().arq("/proc/sys/vm/swappiness", "10\n"));
-        assert_eq!(ot.rodar("swappiness").nivel, Nivel::Ok);
-        let ot =
-            OtimizacaoLinux::nova(FonteFalsa::default().arq("/proc/sys/vm/swappiness", "60\n"));
-        let r = ot.rodar("swappiness");
+        let com = |v: &str| {
+            OtimizacaoLinux::nova(FonteFalsa::default().arq("/proc/sys/vm/swappiness", v))
+                .rodar("swappiness")
+        };
+        let r = com("10\n");
+        assert_eq!(r.nivel, Nivel::Ok);
+        assert_eq!(
+            (r.detalhe.as_str(), r.acao, r.dica.as_str()),
+            ("swappiness = 10", None, "")
+        );
+        let r = com("5\n");
+        assert_eq!((r.nivel, r.acao), (Nivel::Ok, None));
+        let r = com("60\n");
         assert_eq!(r.nivel, Nivel::Info);
-        assert!(r.detalhe.contains("padrão do Ubuntu"));
+        assert!(r.detalhe.contains("padrão do Ubuntu"), "{}", r.detalhe);
+        assert_eq!(r.acao, Some(Acao::Swappiness(10)));
+        assert!(r.dica.contains("Aplicar swappiness 10") && r.dica.contains("desfazer"));
+        let r = com("80\n");
+        assert!(!r.detalhe.contains("padrão"), "{}", r.detalhe);
+        assert_eq!(r.acao, Some(Acao::Swappiness(10)));
+        let r = com("mil\n");
+        assert_eq!((r.nivel, r.acao), (Nivel::Inaplicavel, None));
+        assert_eq!(acao_swappiness(0), None);
+    }
+
+    #[test]
+    fn trim_agora_so_aparece_com_ssd_e_le_a_data_do_systemd() {
+        assert_eq!(
+            data_systemctl_legivel("Mon 2026-12-07 08:17:07 -03"),
+            "2026-12-07 08:17"
+        );
+        assert_eq!(data_systemctl_legivel("n/a"), "n/a");
+        let show = "LastTriggerUSec=Mon 2026-12-07 08:17:07 -03\nActiveState=active\n";
+        let lsblk = "sda disk 0B 0B 1\nnvme0n1 disk 238.5G 512B 0\n";
+        let com = |lsblk: &str, show: &str| {
+            OtimizacaoLinux::nova(FonteFalsa::default().cmd("lsblk", lsblk).cmd(
+                "systemctl show fstrim.timer -p LastTriggerUSec -p ActiveState",
+                show,
+            ))
+            .rodar("trim_agora")
+        };
+        let r = com("", "");
+        assert_eq!(r.nivel, Nivel::Inaplicavel);
+        assert_eq!(r.acao, None);
+        let r = com(lsblk, show);
+        assert_eq!(r.nivel, Nivel::Info);
+        assert_eq!(r.acao, Some(Acao::Trim));
+        assert_eq!(
+            r.detalhe,
+            "último TRIM: 2026-12-07 08:17; o TRIM semanal está ativo"
+        );
+        // timer desativado: aviso, e o TRIM avulso continua disponível
+        let r = com(lsblk, "LastTriggerUSec=n/a\nActiveState=inactive\n");
+        assert_eq!(r.nivel, Nivel::Aviso);
+        assert_eq!(r.acao, Some(Acao::Trim));
+        assert!(
+            r.detalhe.contains("sem registro do último TRIM")
+                && r.detalhe.contains("desativado")
+                && r.dica.contains("enable --now fstrim.timer"),
+            "{} | {}",
+            r.detalhe,
+            r.dica
+        );
+    }
+
+    #[test]
+    fn cache_do_apt_oferece_limpar_so_quando_vale() {
+        let com = |bytes: u64| {
+            OtimizacaoLinux::nova(FonteFalsa {
+                tamanhos: [("/var/cache/apt/archives".to_string(), bytes)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            })
+            .rodar("cache_apt")
+        };
+        let r = com(0);
+        assert_eq!((r.nivel, r.acao), (Nivel::Ok, None));
+        assert!(r.detalhe.contains("0 MB"), "{}", r.detalhe);
+        let r = com(checks::CACHE_APT_VALE_LIMPAR - 1);
+        assert_eq!(r.acao, None);
+        let r = com(131_500_000);
+        assert_eq!(r.nivel, Nivel::Info);
+        assert_eq!(r.acao, Some(Acao::LimparCachePacotes));
+        assert!(r.detalhe.contains("132 MB"), "{}", r.detalhe);
     }
 
     #[test]
@@ -691,13 +911,23 @@ mod testes {
     }
 
     #[test]
-    fn otimiza_tem_as_cinco_verificacoes_na_ordem() {
+    fn otimiza_tem_as_sete_verificacoes_na_ordem() {
         let ot = OtimizacaoLinux::nova(FonteFalsa::default());
         let rel = ot.relatorio();
         let ids: Vec<&str> = rel.resultados.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(
             ids,
-            vec!["boot", "autostart", "power", "swappiness", "cache_usuario"]
+            VERIFICACOES_OTIMIZACAO
+                .iter()
+                .map(|v| v.id)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(ids.len(), 7);
+        // com a fonte vazia nenhuma página afirma que está tudo bem
+        assert_eq!(
+            rel.geral(),
+            Nivel::Info,
+            "só \"nenhum programa de inicialização\" é informação"
         );
     }
 }

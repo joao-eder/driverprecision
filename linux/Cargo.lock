@@ -764,6 +764,7 @@ name = "dp-core"
 version = "0.2.2"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

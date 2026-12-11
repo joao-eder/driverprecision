@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::{Fonte, Saida};
 use dp_core::{
-    gb, nivel_ciclos_bateria, nivel_espaco_disco, nivel_memoria, nivel_saude_bateria, Nivel,
+    gb, nivel_ciclos_bateria, nivel_espaco_disco, nivel_memoria, nivel_saude_bateria, Acao, Nivel,
     Resultado,
 };
 
@@ -386,11 +386,58 @@ pub fn dns(f: &dyn Fonte) -> Resultado {
     } else {
         servidores.join(", ")
     };
-    match crate::resolver_com_timeout("archive.ubuntu.com", Duration::from_secs(5)) {
-        Ok(Some(_)) => Resultado::novo(ID, NOME, CAT, Nivel::Ok, format!("DNS resolvendo nomes ({servidores_txt})"), ""),
-        Ok(None) => Resultado::novo(ID, NOME, CAT, Nivel::Aviso, format!("o DNS não respondeu a tempo ({servidores_txt})"), "Sem rede? Se a rede está ok, tente `resolvectl flush-caches` ou verifique o servidor DNS."),
-        Err(_) => Resultado::novo(ID, NOME, CAT, Nivel::Aviso, format!("não consegui resolver nomes ({servidores_txt})"), "Confira a conexão; em VPN corporativa, o DNS pode ser o da empresa."),
+    // o reparo só é oferecido quando o cache DNS é do systemd-resolved (o que o reparo limpa)
+    let com_reparo = systemctl_ativo(f, "systemd-resolved");
+    let dica = if com_reparo {
+        "Tente o reparo \"Limpar cache DNS\" (pede a sua senha). Sem rede? Confira a conexão; em VPN corporativa, o DNS pode ser o da empresa."
+    } else {
+        "Confira a conexão; em VPN corporativa, o DNS pode ser o da empresa."
+    };
+    let r = match crate::resolver_com_timeout("archive.ubuntu.com", Duration::from_secs(5)) {
+        Ok(Some(_)) => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Ok,
+            format!("DNS resolvendo nomes ({servidores_txt})"),
+            "",
+        ),
+        Ok(None) => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Aviso,
+            format!("o DNS não respondeu a tempo ({servidores_txt})"),
+            dica,
+        ),
+        Err(_) => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Aviso,
+            format!("não consegui resolver nomes ({servidores_txt})"),
+            dica,
+        ),
+    };
+    if r.nivel != Nivel::Ok && com_reparo {
+        r.com_acao(Acao::LimparDns)
+    } else {
+        r
     }
+}
+
+/// Se uma unidade do systemd está ativa (`systemctl is-active UNIDADE`). `None`: o `systemctl`
+/// não respondeu (ausente ou sem tempo), quando não se afirma nada sobre a unidade.
+fn systemctl_estado(f: &dyn Fonte, unidade: &str) -> Option<bool> {
+    match f.comando("systemctl", &["is-active", unidade]) {
+        Ok(s) if !s.expirou => Some(s.codigo == 0 && s.saida.trim() == "active"),
+        _ => None,
+    }
+}
+
+/// [`systemctl_estado`] como "está ativa"; sem resposta, `false`.
+fn systemctl_ativo(f: &dyn Fonte, unidade: &str) -> bool {
+    systemctl_estado(f, unidade) == Some(true)
 }
 
 // --------------------------------------------------------------------------- espaço em disco
@@ -1017,6 +1064,217 @@ pub fn bateria(f: &dyn Fonte) -> Resultado {
     Resultado::novo(ID, NOME, CAT, nivel, partes.join(", "), dica)
 }
 
+// --------------------------------------------------------------------------- impressão
+
+/// Uma fila de impressão, como o `lpstat` informa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fila {
+    pub nome: String,
+    pub parada: bool,
+    /// Desde quando a fila está parada ("11 Dec 2026 09:07"), se o lpstat informou.
+    pub desde: Option<String>,
+    /// Trabalhos não concluídos esperando nela.
+    pub presos: usize,
+}
+
+/// Da saída de `lpstat -p` (lida em inglês), as filas. Linha normal:
+/// `printer NOME is idle.  enabled since DATA`; linha parada: `printer NOME disabled since DATA -`
+/// (o motivo vem na linha seguinte). Linhas fora do formato e nomes que parecem opção (começam
+/// com `-`) são ignorados. **[hipótese para a linha parada: formato do fonte do CUPS 2.4.11; a
+/// linha normal foi conferida numa impressora de verdade.]**
+pub fn filas_lpstat(impressoras: &str) -> Vec<Fila> {
+    impressoras
+        .lines()
+        .filter_map(|linha| {
+            let partes: Vec<&str> = linha.split_whitespace().collect();
+            let restante = match partes.as_slice() {
+                ["printer", nome, restante @ ..] if !nome.is_empty() && !nome.starts_with('-') => {
+                    restante
+                }
+                _ => return None,
+            };
+            let parada = restante.first() == Some(&"disabled");
+            Some(Fila {
+                nome: partes[1].to_string(),
+                parada,
+                desde: if parada { data_lpstat(restante) } else { None },
+                presos: 0,
+            })
+        })
+        .collect()
+}
+
+/// "Fri Dec 11 08:15:02 2026" → "11 Dec 2026 08:15"; fora desse formato, os termos como vieram.
+fn data_lpstat(partes: &[&str]) -> Option<String> {
+    let i = partes.iter().position(|p| *p == "since")?;
+    let d = partes.get(i + 1..)?;
+    let d: Vec<&str> = d.iter().copied().filter(|t| *t != "-").collect();
+    match d.as_slice() {
+        [_, mes, dia, hora, ano] if hora.len() > 3 && hora.contains(':') => {
+            Some(format!("{dia} {mes} {ano} {}", &hora[..hora.len() - 3]))
+        }
+        _ => Some(d.join(" ")),
+    }
+}
+
+/// Marca, em cada fila **parada**, os trabalhos não concluídos: saída de
+/// `lpstat -W not-completed -o`, uma linha por trabalho começando por `IMPRESSORA-NÚMERO`.
+/// Filas que estão rodando não são tocadas.
+pub fn com_trabalhos_presos(mut filas: Vec<Fila>, trabalhos: &str) -> Vec<Fila> {
+    for id in trabalhos
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+    {
+        if let Some((impressora, numero)) = id.rsplit_once('-') {
+            if numero.is_empty() || !numero.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            if let Some(fila) = filas.iter_mut().find(|f| f.parada && f.nome == impressora) {
+                fila.presos += 1;
+            }
+        }
+    }
+    filas
+}
+
+/// Se a impressão está travada: filas paradas pelo CUPS (impressora em erro, trabalho preso).
+pub fn impressao(f: &dyn Fonte) -> Resultado {
+    const ID: &str = "impressao";
+    const NOME: &str = "Impressão";
+    const CAT: &str = "Hardware";
+    let inaplicavel =
+        |detalhe: &str| Resultado::novo(ID, NOME, CAT, Nivel::Inaplicavel, detalhe, "");
+    let impressoras = match f.comando("lpstat", &["-p"]) {
+        Ok(s) if !s.expirou && s.codigo == 0 => s.saida,
+        Ok(_) => return inaplicavel("serviço de impressão (CUPS) fora do ar"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return inaplicavel("impressão (CUPS) não instalada")
+        }
+        Err(_) => return inaplicavel("o serviço de impressão não respondeu a tempo"),
+    };
+    let filas = filas_lpstat(&impressoras);
+    if filas.is_empty() {
+        return inaplicavel("nenhuma impressora configurada");
+    }
+    let filas = match f.comando("lpstat", &["-W", "not-completed", "-o"]) {
+        Ok(s) if !s.expirou && s.codigo == 0 => com_trabalhos_presos(filas, &s.saida),
+        _ => filas,
+    };
+    let paradas: Vec<&Fila> = filas.iter().filter(|f| f.parada).collect();
+    if paradas.is_empty() {
+        let nomes: Vec<&str> = filas.iter().map(|f| f.nome.as_str()).collect();
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Ok,
+            format!("{} com a fila liberada", nomes.join(", ")),
+            "",
+        );
+    }
+    let partes: Vec<String> = paradas
+        .iter()
+        .map(|fila| {
+            let mut texto = format!("{} parada", fila.nome);
+            if let Some(desde) = &fila.desde {
+                texto.push_str(&format!(" desde {desde}"));
+            }
+            if fila.presos > 0 {
+                texto.push_str(&format!(" com {} trabalho(s) preso(s)", fila.presos));
+            }
+            texto
+        })
+        .collect();
+    Resultado::novo(
+        ID,
+        NOME,
+        CAT,
+        Nivel::Atencao,
+        format!("{}; nada imprime nessas filas", partes.join("; ")),
+        "Use o reparo \"Destravar impressão\": ele cancela os trabalhos presos e religa só as filas paradas (pede a sua senha).",
+    )
+    .com_acao(Acao::DestravarImpressao)
+}
+
+// --------------------------------------------------------------------------- temporários
+
+/// Tamanho dos temporários a partir do qual o item vira aviso e oferece a limpeza.
+pub const TEMPORARIOS_GRANDE: u64 = 1_000_000_000;
+
+/// Tamanho legível: MB até 1 GB, depois GB/TB no padrão do programa.
+pub fn tamanho_legivel(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        gb(bytes)
+    } else {
+        format!("{:.0} MB", bytes as f64 / 1e6)
+    }
+}
+
+/// Arquivos temporários (`/tmp`) e se a limpeza diária do sistema está ligada. Só enxerga o que
+/// a conta do usuário consegue ler.
+pub fn temporarios(f: &dyn Fonte) -> Resultado {
+    const ID: &str = "temporarios";
+    const NOME: &str = "Arquivos temporários";
+    const CAT: &str = "Limpeza";
+    let bytes = f.tamanho("/tmp");
+    let tamanho = tamanho_legivel(bytes);
+    let grande = bytes >= TEMPORARIOS_GRANDE;
+    let medido = format!("{tamanho} em /tmp (sem os arquivos de outros usuários)");
+    match systemctl_estado(f, "systemd-tmpfiles-clean.timer") {
+        Some(true) if !grande => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Ok,
+            format!("{medido}; a limpeza diária do sistema está ativa"),
+            "",
+        ),
+        Some(true) => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Aviso,
+            format!("{medido}; a limpeza diária do sistema está ativa"),
+            "A limpeza remove só o que passou do prazo do sistema (30 dias em /tmp, no Ubuntu); o reparo \"Limpar temporários\" \
+             a faz agora (pede a sua senha).",
+        )
+        .com_acao(Acao::LimparTemporarios),
+        Some(false) => {
+            let r = Resultado::novo(
+                ID,
+                NOME,
+                CAT,
+                Nivel::Aviso,
+                format!("{medido}; a limpeza diária do sistema está desativada"),
+                "Ative a limpeza diária: `sudo systemctl enable --now systemd-tmpfiles-clean.timer`.",
+            );
+            if grande {
+                r.com_acao(Acao::LimparTemporarios)
+            } else {
+                r
+            }
+        }
+        None if grande => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Aviso,
+            format!("{medido}; não deu para saber se a limpeza diária do sistema está ativa"),
+            "Confira: `systemctl status systemd-tmpfiles-clean.timer`. A limpeza remove só o que está \
+             sem uso há 30 dias no Ubuntu; o reparo \"Limpar temporários\" a faz agora (pede a sua senha).",
+        )
+        .com_acao(Acao::LimparTemporarios),
+        None => Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Info,
+            format!("{medido}; não deu para saber se a limpeza diária do sistema está ativa"),
+            "Confira: `systemctl status systemd-tmpfiles-clean.timer`.",
+        ),
+    }
+}
+
 // --------------------------------------------------------------------------- cache de pacotes
 
 /// Revisões antigas do snap em ~/snap/<pacote>/: todo diretório que não é "current" e não é o maior número.
@@ -1027,6 +1285,9 @@ pub fn revisoes_antigas_snap(pastas: &[String]) -> usize {
         .count()
         .saturating_sub(1)
 }
+
+/// Cache do apt a partir do qual vale limpar.
+pub const CACHE_APT_VALE_LIMPAR: u64 = 100_000_000;
 
 pub fn cache(f: &dyn Fonte) -> Resultado {
     const ID: &str = "cache";
@@ -1048,18 +1309,25 @@ pub fn cache(f: &dyn Fonte) -> Resultado {
     } else {
         Nivel::Info
     };
-    let mut partes = vec![format!("cache do apt: {}", gb(apt))];
+    let mut partes = vec![format!("cache do apt: {}", tamanho_legivel(apt))];
     if snaps_antigos > 0 {
         partes.push(format!("{snaps_antigos} revisão(ões) antiga(s) de snap"));
     } else {
         partes.push("sem revisões antigas de snap".to_string());
     }
-    let dica = if apt >= 1_000_000_000 || snaps_antigos > 0 {
-        "A limpeza (com pkexec) entra na próxima etapa; por enquanto, `sudo apt clean` e `sudo snap set system refresh.retain=2`.".to_string()
-    } else {
-        String::new()
+    let vale_limpar = apt >= CACHE_APT_VALE_LIMPAR;
+    let dica = match (vale_limpar, snaps_antigos > 0) {
+        (true, true) => "Use o reparo \"Limpar cache do apt\" (pede a sua senha). Para as revisões antigas de snap: `sudo snap set system refresh.retain=2`.".to_string(),
+        (true, false) => "Use o reparo \"Limpar cache do apt\" (pede a sua senha); nenhum programa é removido.".to_string(),
+        (false, true) => "Para as revisões antigas de snap: `sudo snap set system refresh.retain=2`.".to_string(),
+        (false, false) => String::new(),
     };
-    Resultado::novo(ID, NOME, CAT, nivel, partes.join("; "), dica)
+    let r = Resultado::novo(ID, NOME, CAT, nivel, partes.join("; "), dica);
+    if vale_limpar {
+        r.com_acao(Acao::LimparCachePacotes)
+    } else {
+        r
+    }
 }
 
 // --------------------------------------------------------------------------- firmware (fwupd / LVFS)
@@ -1504,9 +1772,11 @@ pub mod testes {
                 .cloned()
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, diretorio))
         }
-        fn comando(&self, programa: &str, _args: &[&str]) -> std::io::Result<Saida> {
+        fn comando(&self, programa: &str, args: &[&str]) -> std::io::Result<Saida> {
+            // responde pela chave com os argumentos ("systemctl is-active cups") ou só pelo nome
             self.comandos
-                .get(programa)
+                .get(&format!("{programa} {}", args.join(" ")))
+                .or_else(|| self.comandos.get(programa))
                 .cloned()
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, programa))
         }
@@ -2245,6 +2515,176 @@ pub mod testes {
             linux(FonteFalsa::default()).rodar("jogos").nivel,
             Nivel::Inaplicavel
         );
+    }
+
+    const FILAS_OK: &str = "printer EPSON_L3250_Series is idle.  enabled since Fri Dec 11 09:07:45 2026\nprinter HP_LaserJet_M1536dnf_MFP_F5A2FC is idle.  enabled since Fri Dec 11 09:07:50 2026\n";
+    const FILAS_PARADA: &str = "printer EPSON_L3250_Series disabled since Fri Dec 11 08:15:02 2026 -\n\tFilter failed\nprinter HP_LaserJet_M1536dnf_MFP_F5A2FC is idle.  enabled since Fri Dec 11 08:14:58 2026\n";
+
+    #[test]
+    fn impressao_le_as_filas_do_lpstat() {
+        // a linha normal é a saída real desta máquina; a parada segue o fonte do CUPS [hipótese]
+        let ok = filas_lpstat(FILAS_OK);
+        assert_eq!(ok.len(), 2);
+        assert!(ok.iter().all(|f| !f.parada && f.desde.is_none()));
+        let filas = com_trabalhos_presos(
+            filas_lpstat(FILAS_PARADA),
+            "EPSON_L3250_Series-12   joao   2048   Fri Dec 11 08:15:02 2026\n\
+             HP_LaserJet_M1536dnf_MFP_F5A2FC-7   maria   1024   Fri Dec 11 08:16:02 2026\n\
+             EPSON_L3250_Series-13   ana   512   Fri Dec 11 08:17:02 2026\n",
+        );
+        assert_eq!(filas[0].nome, "EPSON_L3250_Series");
+        assert!(filas[0].parada);
+        assert_eq!(filas[0].desde.as_deref(), Some("11 Dec 2026 08:15"));
+        assert_eq!(filas[0].presos, 2, "só os da fila parada contam");
+        assert!(!filas[1].parada);
+        assert_eq!(filas[1].presos, 0, "trabalho em fila rodando não é preso");
+        // linhas fora do formato e nomes que parecem opção são ignorados
+        assert!(filas_lpstat("").is_empty());
+        assert!(filas_lpstat("lpstat: No destinations added.\n").is_empty());
+        assert!(filas_lpstat("printer -a disabled since x -\n").is_empty());
+        assert_eq!(
+            filas_lpstat("printer X\n")[0].nome,
+            "X",
+            "sem estado informado, a fila não é parada"
+        );
+        assert_eq!(
+            filas_lpstat("printer Y disabled since x -\n")[0]
+                .desde
+                .as_deref(),
+            Some("x")
+        );
+    }
+
+    #[test]
+    fn impressao_so_oferece_o_reparo_quando_ha_fila_parada() {
+        let f = || {
+            FonteFalsa::default()
+                .cmd("lpstat -p", FILAS_OK)
+                .cmd("lpstat", "")
+        };
+        let r = linux(f()).rodar("impressao");
+        assert_eq!(r.nivel, Nivel::Ok);
+        assert_eq!(r.acao, None);
+        assert!(r.detalhe.starts_with(
+            "EPSON_L3250_Series, HP_LaserJet_M1536dnf_MFP_F5A2FC com a fila liberada"
+        ));
+
+        let f = || {
+            FonteFalsa::default().cmd("lpstat -p", FILAS_PARADA).cmd(
+                "lpstat -W not-completed -o",
+                "EPSON_L3250_Series-12   joao   2048   sex\n",
+            )
+        };
+        let r = linux(f()).rodar("impressao");
+        assert_eq!(r.nivel, Nivel::Atencao);
+        assert_eq!(r.acao, Some(Acao::DestravarImpressao));
+        assert_eq!(
+            r.detalhe,
+            "EPSON_L3250_Series parada desde 11 Dec 2026 08:15 com 1 trabalho(s) preso(s); nada imprime nessas filas"
+        );
+        assert!(r.dica.contains("Destravar impressão"));
+
+        // sem CUPS, sem fila, fora do ar: não se aplica, sem reparo
+        let r = linux(FonteFalsa::default()).rodar("impressao");
+        assert_eq!((r.nivel, r.acao), (Nivel::Inaplicavel, None));
+        assert!(r.detalhe.contains("não instalada"));
+        let r = linux(FonteFalsa::default().cmd("lpstat", "lpstat: No destinations added.\n"))
+            .rodar("impressao");
+        assert_eq!(r.nivel, Nivel::Inaplicavel);
+        assert!(r.detalhe.contains("nenhuma impressora"));
+        let fora = FonteFalsa {
+            comandos: Map::from([(
+                "lpstat -p".to_string(),
+                Saida {
+                    codigo: 1,
+                    saida: String::new(),
+                    erro: "lpstat: Scheduler is not running.".into(),
+                    expirou: false,
+                },
+            )]),
+            ..Default::default()
+        };
+        let r = linux(fora).rodar("impressao");
+        assert_eq!((r.nivel, r.acao), (Nivel::Inaplicavel, None));
+        assert!(r.detalhe.contains("fora do ar"));
+    }
+
+    #[test]
+    fn temporarios_aviso_e_limpeza_so_se_grande_ou_sem_a_limpeza_diaria() {
+        assert_eq!(tamanho_legivel(0), "0 MB");
+        assert_eq!(tamanho_legivel(429_395_075), "429 MB");
+        assert_eq!(tamanho_legivel(1_500_000_000), "1.5 GB");
+        let com = |bytes: u64, diaria: Option<&str>| {
+            let mut f = FonteFalsa {
+                tamanhos: [("/tmp".to_string(), bytes)].into_iter().collect(),
+                ..Default::default()
+            };
+            if let Some(estado) = diaria {
+                f.comandos.insert(
+                    "systemctl is-active systemd-tmpfiles-clean.timer".to_string(),
+                    Saida::ok(estado),
+                );
+            }
+            linux(f).rodar("temporarios")
+        };
+        let r = com(429_000_000, Some("active\n"));
+        assert_eq!((r.nivel, r.acao), (Nivel::Ok, None));
+        assert!(r.detalhe.starts_with("429 MB em /tmp") && r.detalhe.contains("está ativa"));
+        let r = com(2_000_000_000, Some("active\n"));
+        assert_eq!(r.nivel, Nivel::Aviso);
+        assert_eq!(r.acao, Some(Acao::LimparTemporarios));
+        assert!(r.dica.contains("30 dias"));
+        // limpeza diária desativada: aviso sempre; o reparo só se há o que limpar
+        let r = com(10, Some("inactive\n"));
+        assert_eq!((r.nivel, r.acao), (Nivel::Aviso, None));
+        assert!(r.dica.contains("systemd-tmpfiles-clean.timer"));
+        let r = com(2_000_000_000, Some("inactive\n"));
+        assert_eq!(r.acao, Some(Acao::LimparTemporarios));
+        // sem resposta do systemctl não se afirma nem que está ativa nem que está desativada
+        let r = com(2_000_000_000, None);
+        assert_eq!(
+            (r.nivel, r.acao),
+            (Nivel::Aviso, Some(Acao::LimparTemporarios))
+        );
+        assert!(r.detalhe.contains("não deu para saber") && !r.detalhe.contains("desativada"));
+        let r = com(10, None);
+        assert_eq!((r.nivel, r.acao), (Nivel::Info, None));
+    }
+
+    #[test]
+    fn reparos_da_saude_sao_oferecidos_so_quando_ha_o_que_fazer() {
+        // cache do apt: o reparo aparece a partir de 100 MB (o nível continua o de antes)
+        let com = |apt: u64| {
+            linux(FonteFalsa {
+                tamanhos: [("/var/cache/apt/archives".to_string(), apt)]
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            })
+            .rodar("cache")
+        };
+        let r = com(50_000_000);
+        assert_eq!((r.nivel, r.acao, r.dica.as_str()), (Nivel::Info, None, ""));
+        let r = com(131_500_000);
+        assert_eq!(r.nivel, Nivel::Info);
+        assert_eq!(r.acao, Some(Acao::LimparCachePacotes));
+        assert!(r.dica.contains("Limpar cache do apt") && !r.dica.contains("pkexec"));
+        let r = com(1_500_000_000);
+        assert_eq!(r.nivel, Nivel::Aviso);
+
+        // DNS que responde: sem reparo, mesmo com o resolved ativo
+        let f = FonteFalsa::default().cmd("systemctl is-active systemd-resolved", "active\n");
+        let r = linux(f).rodar("dns");
+        // a resolução real depende da rede; nos dois casos o reparo só aparece se não está OK
+        assert_eq!(
+            r.acao,
+            (r.nivel != Nivel::Ok).then_some(Acao::LimparDns),
+            "{}",
+            r.detalhe
+        );
+        if r.nivel != Nivel::Ok {
+            assert!(r.dica.contains("Limpar cache DNS"));
+        }
     }
 
     #[test]
