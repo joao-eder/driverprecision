@@ -562,31 +562,268 @@ pub fn trim(f: &dyn Fonte) -> Resultado {
 
 // --------------------------------------------------------------------------- SMART
 
+/// Lê a saúde dos discos pelo udisks2 (serviço do sistema que já sabe falar SMART e NVMe), sem
+/// root e sem senha. Cada linha é um disco que informa saúde.
 pub fn smart(f: &dyn Fonte) -> Resultado {
     const ID: &str = "smart";
     const NOME: &str = "Saúde do disco (SMART)";
     const CAT: &str = "Hardware";
-    let instalado = f
-        .comando("smartctl", &["--version"])
-        .is_ok_and(|s| !s.expirou);
-    if !instalado {
+    let Some(mut discos) = smart_ler(f) else {
         return Resultado::novo(
             ID,
             NOME,
             CAT,
             Nivel::Inaplicavel,
-            "smartmontools não instalado",
-            "Instale para acompanhar a saúde do disco: `sudo apt install smartmontools`.",
+            "udisks2 não respondeu: não dá para ler a saúde do disco",
+            "O DriverPrecision lê o SMART pelo udisks2. Confira se ele está ativo: `systemctl status udisks2`.",
+        );
+    };
+    if discos.is_empty() {
+        return Resultado::novo(
+            ID,
+            NOME,
+            CAT,
+            Nivel::Inaplicavel,
+            "nenhum disco informa saúde (pendrives e caixas USB normalmente não informam)",
+            "",
         );
     }
-    Resultado::novo(
-        ID,
-        NOME,
-        CAT,
-        Nivel::Info,
-        "smartctl instalado; a leitura precisa de root e entra na etapa privilegiada (pkexec)",
-        "",
-    )
+    // Medição velha? Pede dados novos ao udisks2 (é leitura: ele consulta o disco de novo) e
+    // relê. Se não der, mostra a medição que existe, dizendo a idade dela.
+    let agora = agora_unix();
+    for chamada in chamadas_de_atualizacao(&discos, agora) {
+        let args: Vec<&str> = chamada.iter().map(String::as_str).collect();
+        let _ = f.comando("busctl", &args);
+    }
+    if let Some(novos) = smart_ler(f) {
+        if !novos.is_empty() {
+            discos = novos;
+        }
+    }
+    smart_resultado(&discos, agora)
+}
+
+const UDISKS: &str = "org.freedesktop.UDisks2";
+const UDISKS_OBJETOS: &str = "/org/freedesktop/UDisks2";
+const UDISKS_DRIVES: &str = "/org/freedesktop/UDisks2/drives/";
+const IFACE_ATA: &str = "org.freedesktop.UDisks2.Drive.Ata";
+const IFACE_NVME: &str = "org.freedesktop.UDisks2.NVMe.Controller";
+/// Idade (em segundos) a partir da qual a medição do udisks2 é considerada velha.
+const SMART_FRESCO: u64 = 15 * 60;
+/// Temperatura do disco, em °C, a partir da qual o item vira aviso.
+const SMART_QUENTE: f64 = 70.0;
+
+/// A saúde de um disco, como o udisks2 informa.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SmartDisco {
+    /// Caminho do objeto do udisks2 no D-Bus (para pedir a atualização).
+    pub caminho: String,
+    pub modelo: String,
+    /// Interface NVMe (senão é SATA/ATA).
+    pub nvme: bool,
+    /// SATA: o próprio disco declarou que está falhando.
+    pub falhando: bool,
+    /// NVMe: avisos críticos do disco (ex.: `spare`, `degraded`, `temperature`).
+    pub criticos: Vec<String>,
+    pub temperatura_c: Option<f64>,
+    pub horas: Option<u64>,
+    /// Quando o udisks2 mediu pela última vez (segundos desde 1970).
+    pub atualizado_em: Option<u64>,
+}
+
+/// Os argumentos de cada chamada ao `busctl`: a lista do udisks2 e, por disco velho, o pedido de
+/// atualização. Função pura: os testes conferem as chamadas sem rodar nada.
+fn chamadas_de_atualizacao(discos: &[SmartDisco], agora: u64) -> Vec<Vec<String>> {
+    discos
+        .iter()
+        .filter(|d| medicao_velha(d, agora) && caminho_do_disco_ok(&d.caminho))
+        .map(|d| {
+            vec![
+                "call".to_string(),
+                "--system".to_string(),
+                UDISKS.to_string(),
+                d.caminho.clone(),
+                if d.nvme { IFACE_NVME } else { IFACE_ATA }.to_string(),
+                "SmartUpdate".to_string(),
+                "a{sv}".to_string(),
+                "0".to_string(),
+            ]
+        })
+        .collect()
+}
+
+/// Medição velha: sem data ou com mais de [`SMART_FRESCO`] segundos.
+fn medicao_velha(d: &SmartDisco, agora: u64) -> bool {
+    d.atualizado_em
+        .is_none_or(|t| agora.saturating_sub(t) > SMART_FRESCO)
+}
+
+/// O caminho do objeto vem do próprio udisks2; ainda assim só é reaproveitado se tiver a forma
+/// esperada, sem espaços nem caracteres de controle.
+fn caminho_do_disco_ok(caminho: &str) -> bool {
+    caminho.starts_with(UDISKS_DRIVES)
+        && caminho.len() < 256
+        && caminho[UDISKS_DRIVES.len()..]
+            .chars()
+            .all(|c| !c.is_whitespace() && !c.is_control())
+}
+
+fn agora_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Pede ao udisks2 a lista de tudo que ele gerencia e devolve os discos que informam saúde.
+/// `None` se o udisks2 não atendeu ou a resposta não coube no formato conhecido.
+fn smart_ler(f: &dyn Fonte) -> Option<Vec<SmartDisco>> {
+    let saida = f
+        .comando(
+            "busctl",
+            &[
+                "call",
+                "--system",
+                "--json=short",
+                UDISKS,
+                UDISKS_OBJETOS,
+                "org.freedesktop.DBus.ObjectManager",
+                "GetManagedObjects",
+            ],
+        )
+        .ok()?;
+    if saida.codigo != 0 || saida.expirou {
+        return None;
+    }
+    smart_udisks(&saida.saida)
+}
+
+/// Da saída de `busctl call --json=short … GetManagedObjects`, os discos (objetos em
+/// `/org/freedesktop/UDisks2/drives/`) que têm a interface SMART do udisks2 — SATA
+/// (`Drive.Ata`) ou NVMe (`NVMe.Controller`). Discos sem essas interfaces (pendrives, caixas
+/// USB) ficam de fora. `None` se o texto não for a resposta esperada.
+pub fn smart_udisks(json: &str) -> Option<Vec<SmartDisco>> {
+    use serde_json::Value;
+    let raiz: Value = serde_json::from_str(json).ok()?;
+    let objetos = raiz.get("data")?.get(0)?.as_object()?;
+    let mut discos: Vec<SmartDisco> = objetos
+        .iter()
+        .filter_map(|(caminho, ifaces)| {
+            if !caminho.starts_with(UDISKS_DRIVES) {
+                return None;
+            }
+            // cada propriedade do udisks2 vem como {"type": "t", "data": 920}
+            let dado = |iface: &str, prop: &str| ifaces.get(iface)?.get(prop)?.get("data");
+            let texto =
+                |iface: &str, prop: &str| dado(iface, prop).and_then(Value::as_str).unwrap_or("");
+            let numero = |iface: &str, prop: &str| dado(iface, prop).and_then(Value::as_f64);
+            let inteiro = |iface: &str, prop: &str| dado(iface, prop).and_then(|v| v.as_u64());
+            let nvme = ifaces.get(IFACE_NVME).is_some();
+            let ata = ifaces.get(IFACE_ATA).is_some();
+            if !nvme && !ata {
+                return None;
+            }
+            let criticos = match dado(IFACE_NVME, "SmartCriticalWarning") {
+                Some(Value::Array(itens)) => itens
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let modelo = texto("org.freedesktop.UDisks2.Drive", "Model").to_string();
+            Some(SmartDisco {
+                caminho: caminho.clone(),
+                modelo: if modelo.is_empty() {
+                    "disco".to_string()
+                } else {
+                    modelo
+                },
+                nvme,
+                falhando: dado(IFACE_ATA, "SmartFailing").and_then(Value::as_bool) == Some(true),
+                criticos,
+                // o udisks2 informa Kelvin
+                temperatura_c: numero(
+                    if nvme { IFACE_NVME } else { IFACE_ATA },
+                    "SmartTemperature",
+                )
+                .map(|k| k - 273.15),
+                horas: inteiro(
+                    if nvme { IFACE_NVME } else { IFACE_ATA },
+                    "SmartPowerOnHours",
+                ),
+                atualizado_em: inteiro(if nvme { IFACE_NVME } else { IFACE_ATA }, "SmartUpdated"),
+            })
+        })
+        .collect();
+    discos.sort_by(|a, b| a.caminho.cmp(&b.caminho));
+    Some(discos)
+}
+
+/// Regra pura: dos discos sai o item da Saúde. Um disco que se declara falhando ou com aviso
+/// crítico é **Atenção**; um disco quente é **Aviso**; o resto é OK.
+pub fn smart_resultado(discos: &[SmartDisco], agora: u64) -> Resultado {
+    const ID: &str = "smart";
+    const NOME: &str = "Saúde do disco (SMART)";
+    const CAT: &str = "Hardware";
+    let mut nivel = Nivel::Ok;
+    let resumos: Vec<String> = discos
+        .iter()
+        .map(|d| {
+            let (nivel_disco, estado) = if d.falhando {
+                (
+                    Nivel::Atencao,
+                    "o disco avisou que está falhando".to_string(),
+                )
+            } else if !d.criticos.is_empty() {
+                (
+                    Nivel::Atencao,
+                    format!("aviso crítico do disco ({})", d.criticos.join(", ")),
+                )
+            } else if d.temperatura_c.is_some_and(|t| t >= SMART_QUENTE) {
+                (Nivel::Aviso, "quente".to_string())
+            } else {
+                (Nivel::Ok, "sem aviso de falha".to_string())
+            };
+            nivel = nivel.max(nivel_disco);
+            let mut partes = vec![format!(
+                "{} ({}): {estado}",
+                d.modelo,
+                if d.nvme { "NVMe" } else { "SATA" }
+            )];
+            if let Some(t) = d.temperatura_c {
+                partes.push(format!("{:.0} °C", t));
+            }
+            if let Some(h) = d.horas {
+                partes.push(format!("{h} h ligado"));
+            }
+            partes.push(idade_da_medicao(d.atualizado_em, agora));
+            partes.join("; ")
+        })
+        .collect();
+    let dica = match nivel {
+        Nivel::Atencao => "Faça backup dos seus arquivos agora e planeje a troca do disco. Para ver cada atributo, com a senha: `sudo apt install smartmontools` e `sudo smartctl -a DISCO` (o `sudo smartctl --scan` lista os discos).",
+        Nivel::Aviso => "Disco acima de 70 °C: confira a ventilação e a poeira do computador; calor constante encurta a vida útil.",
+        _ => "",
+    };
+    Resultado::novo(ID, NOME, CAT, nivel, resumos.join(". "), dica)
+}
+
+/// "medido agora", "medido há 3 h"…: a idade da medição que o udisks2 guardou.
+fn idade_da_medicao(atualizado_em: Option<u64>, agora: u64) -> String {
+    let Some(t) = atualizado_em else {
+        return "sem data da medição".to_string();
+    };
+    let idade = agora.saturating_sub(t);
+    if idade < 5 * 60 {
+        "medido agora".to_string()
+    } else if idade < 3600 {
+        format!("medido há {} min", idade / 60)
+    } else if idade < 48 * 3600 {
+        format!("medido há {} h", idade / 3600)
+    } else {
+        format!("medido há {} dias", idade / 86_400)
+    }
 }
 
 // --------------------------------------------------------------------------- memória
@@ -1521,17 +1758,266 @@ pub mod testes {
         assert!(r.dica.contains("fstrim.timer"));
     }
 
+    /// Saída real de `busctl call --system --json=short … GetManagedObjects` nesta máquina
+    /// (11/12/2026, udisks2 2.10.1), reduzida aos objetos de disco e com o número de série trocado.
+    const UDISKS_JSON: &str = r#"{"type":"a{oa{sa{sv}}}","data":[{"/org/freedesktop/UDisks2/block_devices/nvme0n1":{"org.freedesktop.UDisks2.Block":{"Device":{"type":"ay","data":[47,100,101,118,47,110,118,109,101,48,110,49,0]},"Drive":{"type":"o","data":"/org/freedesktop/UDisks2/drives/SWG256G_412H_SERIAL0001"}}},"/org/freedesktop/UDisks2/drives/MXT_USB_Storage_Device_150101v01":{"org.freedesktop.UDisks2.Drive":{"Vendor":{"type":"s","data":"MXT-USB"},"Model":{"type":"s","data":"Storage Device"},"Serial":{"type":"s","data":"150101v01"},"Id":{"type":"s","data":"MXT-USB-Storage-Device-150101v01"},"Size":{"type":"t","data":0},"RotationRate":{"type":"i","data":0},"ConnectionBus":{"type":"s","data":"usb"},"Removable":{"type":"b","data":true}}},"/org/freedesktop/UDisks2/drives/SWG256G_412H_SERIAL0001":{"org.freedesktop.UDisks2.NVMe.Controller":{"ControllerID":{"type":"q","data":1},"NVMeRevision":{"type":"s","data":"1.3"},"SmartUpdated":{"type":"t","data":1796990084},"SmartCriticalWarning":{"type":"as","data":[]},"SmartPowerOnHours":{"type":"t","data":920},"SmartTemperature":{"type":"q","data":314},"SmartSelftestStatus":{"type":"s","data":"success"},"SmartSelftestPercentRemaining":{"type":"i","data":-1}},"org.freedesktop.UDisks2.Drive":{"Model":{"type":"s","data":"SWG256G-412H"},"Serial":{"type":"s","data":"SERIAL0001"},"Id":{"type":"s","data":"SWG256G-412H-SERIAL0001"},"Size":{"type":"t","data":256060514304},"RotationRate":{"type":"i","data":0},"ConnectionBus":{"type":"s","data":""},"Removable":{"type":"b","data":false}}}}]}"#;
+
+    /// Um disco SATA com a interface `Drive.Ata` do udisks2, no mesmo formato (os tipos são os do
+    /// manual do udisks2; não havia disco SATA nesta máquina para gravar a saída real).
+    fn udisks_ata(falhando: bool, kelvin: f64) -> String {
+        r#"{"type":"a{oa{sa{sv}}}","data":[{"@CAMINHO@":{"org.freedesktop.UDisks2.Drive.Ata":{"SmartUpdated":{"type":"t","data":1796990084},"SmartFailing":{"type":"b","data":@FALHA@},"SmartTemperature":{"type":"d","data":@KELVIN@},"SmartPowerOnHours":{"type":"t","data":12034}},"org.freedesktop.UDisks2.Drive":{"Model":{"type":"s","data":"CT500MX500SSD1"}}}}]}"#
+            .replace("@CAMINHO@", "/org/freedesktop/UDisks2/drives/CT500MX500SSD1_SERIAL0002")
+            .replace("@FALHA@", if falhando { "true" } else { "false" })
+            .replace("@KELVIN@", &format!("{kelvin}"))
+    }
+
+    fn disco(nvme: bool) -> SmartDisco {
+        SmartDisco {
+            caminho: format!("{UDISKS_DRIVES}X"),
+            modelo: "X".to_string(),
+            nvme,
+            falhando: false,
+            criticos: Vec::new(),
+            temperatura_c: Some(41.0),
+            horas: Some(920),
+            atualizado_em: Some(1000),
+        }
+    }
+
     #[test]
-    fn smart_sem_ferramenta_nao_se_aplica() {
-        let r = linux(FonteFalsa::default()).rodar("smart");
-        assert_eq!(r.nivel, Nivel::Inaplicavel);
-        assert!(r.dica.contains("smartmontools"));
+    fn smart_le_a_saida_real_do_udisks2() {
+        let discos = smart_udisks(UDISKS_JSON).unwrap();
+        assert_eq!(discos.len(), 1, "o pendrive não informa saúde");
+        let d = &discos[0];
         assert_eq!(
-            linux(FonteFalsa::default().cmd("smartctl", "smartctl 7.4"))
+            d.caminho,
+            "/org/freedesktop/UDisks2/drives/SWG256G_412H_SERIAL0001"
+        );
+        assert_eq!(d.modelo, "SWG256G-412H");
+        assert!(d.nvme);
+        assert!(!d.falhando);
+        assert!(d.criticos.is_empty());
+        assert_eq!(d.temperatura_c, Some(314.0 - 273.15));
+        assert_eq!(d.horas, Some(920));
+        assert_eq!(d.atualizado_em, Some(1796990084));
+
+        let sata = smart_udisks(&udisks_ata(true, 308.15)).unwrap();
+        assert_eq!(sata[0].modelo, "CT500MX500SSD1");
+        assert!(!sata[0].nvme);
+        assert!(sata[0].falhando);
+        assert_eq!(sata[0].horas, Some(12034));
+        assert_eq!(sata[0].temperatura_c, Some(35.0));
+
+        // o número de série nunca entra no que o app mostra
+        let r = smart_resultado(&discos, 1796990084);
+        assert!(
+            !r.detalhe.contains("SERIAL0001") && !r.detalhe.contains("drives/"),
+            "{}",
+            r.detalhe
+        );
+    }
+
+    #[test]
+    fn smart_resposta_fora_do_formato_e_ausencia_de_udisks2_nao_viram_ok() {
+        assert!(smart_udisks("").is_none());
+        assert!(smart_udisks("não é json").is_none());
+        assert!(smart_udisks(r#"{"type":"s","data":["x"]}"#).is_none());
+        // respondeu, mas sem nenhum objeto
+        assert_eq!(
+            smart_udisks(r#"{"type":"a{oa{sa{sv}}}","data":[{}]}"#),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            linux(FonteFalsa::default()).rodar("smart").nivel,
+            Nivel::Inaplicavel,
+            "sem udisks2 na fonte"
+        );
+        assert!(linux(FonteFalsa::default())
+            .rodar("smart")
+            .detalhe
+            .contains("udisks2"));
+        let falhou = FonteFalsa {
+            comandos: Map::from([(
+                "busctl".to_string(),
+                crate::Saida {
+                    codigo: 1,
+                    saida: String::new(),
+                    erro: "Failed to connect to bus".into(),
+                    expirou: false,
+                },
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(linux(falhou).rodar("smart").nivel, Nivel::Inaplicavel);
+        let lixo = FonteFalsa::default().cmd("busctl", "qualquer coisa");
+        assert_eq!(linux(lixo).rodar("smart").nivel, Nivel::Inaplicavel);
+        // respondeu em branco (sem disco com saúde)
+        assert_eq!(
+            linux(FonteFalsa::default().cmd("busctl", r#"{"type":"a{oa{sa{sv}}}","data":[{}]}"#))
                 .rodar("smart")
                 .nivel,
-            Nivel::Info
+            Nivel::Inaplicavel
         );
+    }
+
+    #[test]
+    fn smart_disco_falhando_ou_com_aviso_critico_e_atencao() {
+        let agora = 1000;
+        let ok = smart_resultado(&[disco(true)], agora);
+        assert_eq!(ok.nivel, Nivel::Ok);
+        assert_eq!(
+            ok.detalhe,
+            "X (NVMe): sem aviso de falha; 41 °C; 920 h ligado; medido agora"
+        );
+        assert_eq!(ok.dica, "");
+
+        let mut d = disco(false);
+        d.falhando = true;
+        let r = smart_resultado(&[d], agora);
+        assert_eq!(r.nivel, Nivel::Atencao);
+        assert!(
+            r.detalhe
+                .starts_with("X (SATA): o disco avisou que está falhando; 41 °C"),
+            "{}",
+            r.detalhe
+        );
+        assert!(r.dica.contains("backup"), "{}", r.dica);
+
+        let mut d = disco(true);
+        d.criticos = vec!["spare".into(), "degraded".into()];
+        let r = smart_resultado(&[d.clone()], agora);
+        assert_eq!(r.nivel, Nivel::Atencao);
+        assert!(
+            r.detalhe
+                .contains("aviso crítico do disco (spare, degraded)"),
+            "{}",
+            r.detalhe
+        );
+
+        // o pior disco define o item, e cada um aparece no detalhe
+        let r = smart_resultado(&[disco(true), d], agora);
+        assert_eq!(r.nivel, Nivel::Atencao);
+        assert_eq!(r.detalhe.matches("X (").count(), 2);
+    }
+
+    #[test]
+    fn smart_disco_quente_e_aviso_e_a_idade_da_medicao_aparece() {
+        let agora = 1796990084;
+        let mut d = disco(true);
+        d.atualizado_em = Some(agora);
+        d.temperatura_c = Some(69.9);
+        assert_eq!(smart_resultado(&[d.clone()], agora).nivel, Nivel::Ok);
+        d.temperatura_c = Some(70.0);
+        let r = smart_resultado(&[d.clone()], agora);
+        assert_eq!(r.nivel, Nivel::Aviso);
+        assert!(
+            r.detalhe.contains("quente; 70 °C") && r.dica.contains("ventilação"),
+            "{}",
+            r.detalhe
+        );
+
+        // sem temperatura nem horas: só o que existe é mostrado
+        d.temperatura_c = None;
+        d.horas = None;
+        assert_eq!(
+            smart_resultado(&[d.clone()], agora).detalhe,
+            "X (NVMe): sem aviso de falha; medido agora"
+        );
+
+        assert_eq!(idade_da_medicao(None, agora), "sem data da medição");
+        assert_eq!(idade_da_medicao(Some(agora - 299), agora), "medido agora");
+        assert_eq!(
+            idade_da_medicao(Some(agora - 300), agora),
+            "medido há 5 min"
+        );
+        assert_eq!(
+            idade_da_medicao(Some(agora - 10 * 60), agora),
+            "medido há 10 min"
+        );
+        assert_eq!(
+            idade_da_medicao(Some(agora - 3 * 3600), agora),
+            "medido há 3 h"
+        );
+        assert_eq!(
+            idade_da_medicao(Some(agora - 3 * 86_400), agora),
+            "medido há 3 dias"
+        );
+        // relógio que voltou: a medição "do futuro" conta como agora
+        assert_eq!(idade_da_medicao(Some(agora + 500), agora), "medido agora");
+    }
+
+    #[test]
+    fn smart_medicao_velha_pede_atualizacao_so_nos_discos_certos() {
+        let agora = 1000 + SMART_FRESCO + 1;
+        let mut d = disco(true);
+        assert!(medicao_velha(&d, agora));
+        assert!(
+            !medicao_velha(&d, 1000 + SMART_FRESCO),
+            "no limite ainda serve"
+        );
+        d.atualizado_em = None;
+        assert!(medicao_velha(&d, agora));
+        d.atualizado_em = Some(1000);
+
+        let sata = SmartDisco {
+            nvme: false,
+            caminho: format!("{UDISKS_DRIVES}sata"),
+            ..d.clone()
+        };
+        let chamadas = chamadas_de_atualizacao(&[d, sata], agora);
+        let texto = |c: &[&str]| -> Vec<String> { c.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            chamadas,
+            vec![
+                texto(&[
+                    "call",
+                    "--system",
+                    UDISKS,
+                    "/org/freedesktop/UDisks2/drives/X",
+                    IFACE_NVME,
+                    "SmartUpdate",
+                    "a{sv}",
+                    "0",
+                ]),
+                texto(&[
+                    "call",
+                    "--system",
+                    UDISKS,
+                    "/org/freedesktop/UDisks2/drives/sata",
+                    IFACE_ATA,
+                    "SmartUpdate",
+                    "a{sv}",
+                    "0",
+                ]),
+            ]
+        );
+        // caminho fora da forma esperada não é reaproveitado em chamada nenhuma
+        let mut ruim = disco(true);
+        ruim.caminho = "/org/freedesktop/UDisks2/drives/X y".to_string();
+        assert!(!caminho_do_disco_ok(&ruim.caminho));
+        ruim.caminho = "/etc/passwd".to_string();
+        assert!(!caminho_do_disco_ok(&ruim.caminho));
+        assert!(chamadas_de_atualizacao(&[ruim], agora).is_empty());
+        assert!(caminho_do_disco_ok(&format!(
+            "{UDISKS_DRIVES}SWG256G_412H_ABC"
+        )));
+    }
+
+    #[test]
+    fn smart_pela_fonte_mostra_o_disco_real_e_a_idade() {
+        let r = linux(FonteFalsa::default().cmd("busctl", UDISKS_JSON)).rodar("smart");
+        assert_eq!(r.nivel, Nivel::Ok, "{}", r.detalhe);
+        assert!(
+            r.detalhe.starts_with(
+                "SWG256G-412H (NVMe): sem aviso de falha; 41 °C; 920 h ligado; medido há "
+            ),
+            "{}",
+            r.detalhe
+        );
+        // com o disco SATA falhando, a Saúde inteira fica em atenção
+        let r = linux(FonteFalsa::default().cmd("busctl", &udisks_ata(true, 308.15))).relatorio();
+        assert_eq!(r.geral(), Nivel::Atencao);
+        assert!(r.primeiro("smart").unwrap().detalhe.contains("falhando"));
     }
 
     #[test]

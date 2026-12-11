@@ -33,7 +33,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: joao-eder <joao70eder@gmail.com>
 Depends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1, polkitd, procps
-Suggests: smartmontools, fwupd, ubuntu-drivers-common, cups-daemon, cups-client
+Suggests: udisks2, smartmontools, fwupd, ubuntu-drivers-common, cups-daemon, cups-client
 Homepage: https://github.com/joao-eder/driverprecision
 Description: DriverPrecision — Seu PC em dia (Linux)
  Saúde do PC, drivers e firmware (LVFS), componentes de jogos e otimização

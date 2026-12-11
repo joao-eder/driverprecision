@@ -31,7 +31,7 @@ Em uma frase: o Windows está pronto e publicado; o Linux está publicado com o 
 - Linha de comando `saude | drivers | jogos | otimiza [--json]`, `--version`.
 - Toda leitura passa pela trait `Fonte` e é testada com fonte falsa.
 - Helper privilegiado (`driverprecision-priv`): instalar, remover, firmware, TRIM e desfazer, sempre com registro antes de executar; o caminho feliz é testado com um executor falso.
-- 68 testes (5 + 31 + 32), sem precisar de display nem de root.
+- 73 testes (5 + 36 + 32), sem precisar de display nem de root.
 - `.deb` com os dois binários, atalho de menu, ícones e política do polkit.
 
 **Infraestrutura** **[conferido — workflows e execuções]**
@@ -47,7 +47,6 @@ Linux:
 - **Validação em uso de Instalar e Desfazer** — o defeito foi corrigido na 0.2.2, mas nenhuma ação com senha foi executada de verdade (problema 9).
 - **Otimização só mede** (tempo de boot, programas da sessão, perfil de energia, swappiness, cache): não aplica nada.
 - **Saúde sem Reparos** (o Windows tem) e sem limpeza: o cache só é medido.
-- **SMART** só detecta se o `smartctl` existe; não lê os dados do disco.
 - O helper aceita `remover` e `trim`, mas a janela não tem botão para eles.
 
 Geral:
@@ -82,8 +81,8 @@ Tudo abaixo foi **executado em 10/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 | Verificação | Resultado |
 |---|---|
 | Python: `python3 -X utf8 -m unittest discover -s tests` | **129 testes, OK** — test_core 39, test_integridade 38, test_escritorio_saude 19, test_otimiza_jogos 18, test_nvidia 9, test_amd 6 |
-| Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **68 testes, 0 falhas** (5 + 31 + 32) — conferido em 11/12/2026 no ramo da 0.3.0 (helper); na 0.2.2 eram 49 |
-| Rust: `cargo test --workspace` com a janela (feature `gui`) | **68 testes, 0 falhas** (conferido em 11/12/2026 no ramo da 0.3.0, com o sysroot de `sysroot_gui_linux.sh`; na 0.2.2 eram 49) |
+| Rust: `cargo test --workspace` sem a janela (`--no-default-features`) | **73 testes, 0 falhas** (5 + 36 + 32) — conferido em 11/12/2026 no ramo da 0.3.0 (helper + SMART); na 0.2.2 eram 49 |
+| Rust: `cargo test --workspace` com a janela (feature `gui`) | **73 testes, 0 falhas** (conferido em 11/12/2026 no ramo da 0.3.0, com o sysroot de `sysroot_gui_linux.sh`; na 0.2.2 eram 49) |
 | Helper `dp-priv`: testes de unidade com executor falso | **32 testes, OK [conferido em 11/12/2026, ramo `linux-03-priv-acoes`]** — os 13 de antes e, novos: as três limpezas (programa certo, registro, sem reverso, recusa passa o código e sai do registro), corte das ações sem reverso no registro, impressão (leitura da saída do `lpstat`, linhas fora do formato e nomes perigosos ignorados, cancela só o preso e religa só a parada, sem fila parada nada faz, CUPS fora do ar recusa, `cancel` que falha não impede de religar), swappiness (grava, aplica e o desfazer devolve; ordem no desfazer; `sysctl` recusado deixa tudo como estava; arquivo alheio sem registro recusado; sem ler o valor atual recusa; valor inválido recusa) |
 | `cargo fmt --check` | sem diferença |
 | `cargo clippy --all-targets -- -D warnings` | sem aviso |
@@ -115,7 +114,7 @@ Na ordem combinada com o mantenedor **[relatado]**:
 
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), junto com o texto de notas e título em `release-linux.yml` (problema 4) e o `.desktop` (problema 5).
 2. **Validar o Linux 0.2.2 em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer*. É a etapa atual.
-3. **Fechar o que falta no Linux** — a ordem é a decidir com o mantenedor: Otimização que aplica, Reparos da Saúde, SMART real, limpeza.
+3. **Fechar o que falta no Linux (0.3.0)** — decidido com o mantenedor em 11/12/2026: Otimização que aplica (swappiness 10, TRIM agora, cache do apt), Reparos da Saúde (cache DNS, impressão travada, temporários), SMART real (pelo udisks2) e limpeza, em três PRs.
 4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform`; `tests/test_integridade.py` é a especificação ([D-18](DECISIONS.md#d-18)). Começa quando o mantenedor mandar.
 5. macOS.
 
