@@ -17,6 +17,10 @@ Os botões *Instalar* e *Desfazer*, que não funcionavam na 0.2.1, foram
 [corrigidos na 0.2.2](#o-defeito-da-021-nos-botões-instalar-e-desfazer-corrigido-na-022) — mas
 **nenhuma ação com senha foi validada em uso** (nem as da 0.2.2, nem as das versões seguintes).
 
+Os comandos do `cargo` valem para a **raiz do repositório**, onde está o `Cargo.toml` do workspace
+(os crates ficam em `crates/`; a pasta `linux/` guarda o empacotamento, as ferramentas de conferência
+e este README — desde 11/12/2026, ver *Layout*):
+
 ```
 cargo run --                             # abre a janela
 cargo run -- saude [--json]              # as 17 verificações de Saúde
@@ -136,8 +140,8 @@ no registro, e recusa quando não há registro — ou ação recusada pelo progr
 `cargo test` roda esses testes no CI.
 
 Para conferir sem root e sem tocar no sistema (ferramentas falsas e, nos passos 5 e 6, o `apt-get`
-real em modo simulação): `bash ferramentas/reproducao_dp_priv.sh`. No fim o script compara tudo com o
-esperado e sai com código 1 se algum passo divergir. Detalhe em
+real em modo simulação): `bash linux/ferramentas/reproducao_dp_priv.sh` (na raiz do repositório). No
+fim o script compara tudo com o esperado e sai com código 1 se algum passo divergir. Detalhe em
 [TROUBLESHOOTING.md](../TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
 
 **Ainda não validado:** nenhuma ação com a senha de verdade foi executada — instalar, *Atualizar
@@ -147,17 +151,23 @@ mantenedor.
 ### Pacote `.deb`
 
 ```bash
-cargo build --release
-./pacote.sh                                  # gera target/debian/driverprecision_X.Y.Z-1_amd64.deb
-sudo apt install ./target/debian/*.deb       # instala; o app entra no menu como "DriverPrecision"
+cargo build --release                       # na raiz do repositório
+linux/pacote.sh                             # gera target/debian/driverprecision_X.Y.Z-1_amd64.deb
+sudo apt install ./target/debian/*.deb      # instala; o app entra no menu como "DriverPrecision"
 ```
 
 O pacote leva os dois binários, o atalho de menu (`.desktop`) e os ícones para `/usr/share`; a versão vem
-do `Cargo.toml`, então nunca diverge do código. O CI ("Rust (Linux)") monta o `.deb` a cada mudança
+do `Cargo.toml` do workspace (a do pacote `driverprecision`), então nunca diverge do código. O CI ("Rust (Linux)") monta o `.deb` a cada mudança
 para garantir que o empacotamento não quebra, e o workflow **Release (Linux)** publica o pacote na
 release `linux-vX.Y.Z` do GitHub quando a versão do `Cargo.toml` ainda não tem release.
 
 ## Layout
+
+O workspace do Cargo está na **raiz do repositório**: `Cargo.toml`, `Cargo.lock`, `crates/` e o
+`target/` do cargo. A pasta `linux/` guarda o empacotamento (`pacote.sh`, `pacote/`), as ferramentas
+de conferência (`ferramentas/`) e este README. Até 11/12/2026 o workspace ficava em `linux/`
+(`linux/crates/`); mudou de lugar para o port do Windows usar os mesmos `dp-core` e `dp-platform`
+([D-25](../DECISIONS.md#d-25)). Os quatro crates de hoje são os do Linux:
 
 | Crate | O que é | O que não faz |
 |---|---|---|
@@ -183,7 +193,7 @@ sudo apt install pkg-config libx11-dev libxcb1-dev libxkbcommon-dev libwayland-d
 ```
 
 Para compilar a janela **sem instalar nada no sistema** (por exemplo numa máquina de trabalho):
-`bash ferramentas/sysroot_gui_linux.sh` baixa os `.deb` e extrai as bibliotecas numa pasta
+`bash linux/ferramentas/sysroot_gui_linux.sh` baixa os `.deb` e extrai as bibliotecas numa pasta
 temporária, e gera um `env.sh` a ser carregado antes do `cargo build`.
 
 ## Verificações (v0.4.0)

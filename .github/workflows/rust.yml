@@ -3,9 +3,9 @@ name: Rust (Linux)
 on:
   push:
     branches: [main]
-    paths: ["linux/**", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", "assets/**", "linux/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["linux/**", ".github/workflows/rust.yml"]
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", "assets/**", "linux/**", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 permissions:
@@ -13,13 +13,12 @@ permissions:
 
 # Actions fixadas por commit (mesmo padrão do CI Python). O Rust é o toolchain estável já instalado no runner.
 #   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+# O workspace do Cargo está na raiz do repositório (Cargo.toml, crates/); o .deb do Linux continua
+# saindo de linux/pacote.sh.
 jobs:
   rust:
     name: fmt, clippy, testes e Saúde no runner
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: linux
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: rustc --version && cargo --version
@@ -57,6 +56,6 @@ jobs:
           ./target/release/driverprecision-priv instalar 'pkg;rm' >/dev/null 2>&1 && { echo "deveria ter recusado"; exit 1; } || true
       - name: Pacote .deb (monta e confere o conteúdo)
         run: |
-          ./pacote.sh
+          linux/pacote.sh
           dpkg-deb -I target/debian/*.deb
           dpkg-deb -c target/debian/*.deb | grep -e usr/bin/driverprecision -e usr/bin/driverprecision-priv -e applications/driverprecision.desktop -e polkit-1/actions -e icons/hicolor

@@ -3,8 +3,8 @@
 # SEM instalar nada no sistema. Serve para compilar e abrir a janela do DriverPrecision
 # Linux (feature `gui`) numa máquina em que não se quer rodar `apt install`.
 #
-# Uso (na pasta linux/):
-#   bash ferramentas/sysroot_gui_linux.sh [pasta-do-sysroot]     (padrão: /tmp/driverprecision-sysroot)
+# Uso (na raiz do repositório, onde está o Cargo.toml):
+#   bash linux/ferramentas/sysroot_gui_linux.sh [pasta-do-sysroot]   (padrão: /tmp/driverprecision-sysroot)
 #   source /tmp/driverprecision-sysroot/env.sh
 #   cargo build && timeout 9 ./target/debug/driverprecision     # rc=124 = a janela abriu
 #

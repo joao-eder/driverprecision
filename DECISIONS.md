@@ -64,7 +64,7 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 - **Contexto:** a 1.3.0 substituiu abas pequenas por uma janela com menu lateral; a 1.3.2 acrescentou a logo.
 - **Justificativa:** manter a regra D-03 (sem dependências) e ter a mesma cara entre as plataformas.
 - **Consequências:** o visual é definido no código, e a versão Linux copia os mesmos valores de cor. Mudar a paleta no Windows sem avisar deixa as duas versões diferentes.
-- **Situação:** ativa. **Fonte:** CHANGELOG 1.3.0 e 1.3.2. **[conferido: `driverprecision_tema.py` e a paleta em `linux/crates/driverprecision/src/gui.rs`]**
+- **Situação:** ativa. **Fonte:** CHANGELOG 1.3.0 e 1.3.2. **[conferido: `driverprecision_tema.py` e a paleta em `crates/driverprecision/src/gui/mod.rs` — na época, `linux/crates/driverprecision/src/gui.rs`]**
 
 <a id="d-07"></a>
 ## D-07 — Rust puro com `egui`/`eframe`, não Tauri e não front web
@@ -126,7 +126,7 @@ Decisões técnicas relevantes do DriverPrecision: o que foi decidido, por quê,
 
 - **Decisão:** a janela do Linux reproduz a do Windows (paleta, menu lateral com a logo, tabela com cabeçalho e categorias, mensagem colorida, botões na base). Ficam de fora apenas as áreas que não existem no Linux (por enquanto, os "Reparos" da Saúde — que passaram a existir: os botões de reparo na 0.3.0, [D-23](#d-23), e a área fixa *Reparos* na 0.4.0, [D-24](#d-24); desde a 0.4.0 vale também o mesmo jeito de usar, com caixinha e *Aplicar*). As telas **Drivers** e **Jogos** existem, com outro conteúdo: firmware (LVFS) e drivers recomendados pelo Ubuntu; componentes de jogo como pacotes do sistema.
 - **Contexto (decisões anteriores, substituídas):** o mantenedor chegou a sugerir que Drivers e Jogos "não fazem sentido" no Linux (07/12/2026) e estranhou a primeira versão da janela ("parecido mas feio", 08/12/2026); a resposta foi refazer o front olhando o do Windows.
-- **Consequências:** a paleta está duplicada (`driverprecision_tema.py` e, no Linux, `linux/crates/driverprecision/src/gui/mod.rs`) e deve ser mantida em par.
+- **Consequências:** a paleta está duplicada (`driverprecision_tema.py` e, no Linux, `crates/driverprecision/src/gui/mod.rs`) e deve ser mantida em par.
 - **Situação:** ativa. **Fonte:** conversa com o mantenedor (08/12/2026, 09:18 e 09:30); PR #6. **[relatado; paleta conferida]**
 
 <a id="d-14"></a>

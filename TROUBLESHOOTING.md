@@ -33,7 +33,7 @@ Problemas conhecidos, sintomas, causa confirmada, solução testada e como recup
 
 **Sintoma (na v0.2.1).** Na janela, clicar em **Instalar \<pacote\>** (telas *Jogos* e *Drivers e firmware*) pede a senha e termina em erro, sem instalar nada. **Desfazer** não devolve o estado anterior.
 
-**Causa confirmada** (helper `driverprecision-priv`, `linux/crates/dp-priv/src/main.rs` na v0.2.1 — reproduzido com `apt-get`/`fwupdmgr`/`fstrim` falsos que só anotam os argumentos, e depois com o `apt-get` real em modo simulação):
+**Causa confirmada** (helper `driverprecision-priv`, `crates/dp-priv/src/main.rs` na v0.2.1 — quando o workspace ficava em `linux/crates/` —; reproduzido com `apt-get`/`fwupdmgr`/`fstrim` falsos que só anotam os argumentos, e depois com o `apt-get` real em modo simulação):
 
 1. **Verbos em português chegam ao apt.** O helper chama `apt-get instalar -y -- pacote` e `apt-get remover -y -- pacote`. O apt só aceita `install` e `remove`; com os verbos em português ele recusa a operação (código de saída 100) antes de fazer qualquer coisa.
 2. **O desfazer inverte duas vezes.** O plano já troca `instalar` por `remover`; o laço do `desfazer` troca de novo. O helper imprime `desfazendo: remover mangohud` e chama `apt-get instalar ... mangohud` — ou seja, repete a direção original em vez de revertê-la.
@@ -60,7 +60,7 @@ sudo apt remove  <pacote>
 4. `firmware` e `trim` tratam a falha de registro como as outras ações: não executam nada.
 5. O campo `quando` traz data e hora locais no formato ISO 8601 (ex.: `2026-12-10T11:11:22-03:00`), calculadas pelo próprio sistema, sem biblioteca nova. Registros gravados pela 0.2.1 (`epoca:<segundos>`) continuam sendo lidos e desfazidos.
 6. A ação que o programa chamado recusou (o `apt-get` devolveu erro: pacote inexistente, sem rede…) sai do registro. Sem isso, um *Instalar* que falhou ficaria para sempre no registro e todo *Desfazer* terminaria em "incompleto", sem o usuário ter como sair disso. O que foi feito e o que estava sendo feito quando o processo morreu continuam no registro.
-6. O caminho feliz tem teste: `atender(...)` recebe o executor como parâmetro, e os testes de `linux/crates/dp-priv/src/main.rs` rodam instalar, remover, desfazer e as recusas com um executor falso. O `cargo test` do CI roda esses testes.
+6. O caminho feliz tem teste: `atender(...)` recebe o executor como parâmetro, e os testes de `crates/dp-priv/src/main.rs` rodam instalar, remover, desfazer e as recusas com um executor falso. O `cargo test` do CI roda esses testes.
 
 **O que a correção não muda:** o CI continua sem executar o `pkexec`. A janela chamando o helper com a senha de verdade é a validação em uso do mantenedor — até esta data, não registrada.
 
@@ -97,10 +97,10 @@ Os passos 5 e 6 usam o `apt-get` **real** em modo simulação (um wrapper acresc
 
 - Compilar só a linha de comando, sem a janela: `cargo build --release --no-default-features -p driverprecision` — **[conferido em 10/12/2026]**.
 - Instalar as bibliotecas (máquina de desenvolvimento): o comando em [linux/README.md](linux/README.md#libs-de-desenvolvimento-da-janela-uma-vez).
-- **Sem instalar nada no sistema** (o caso de uma máquina de trabalho): baixar os `.deb` e extrair para um sysroot temporário, apontando `pkg-config`, linker e carregador para lá. Foi assim que a janela foi compilada e aberta em 10/12/2026 — **[conferido]**. Na pasta `linux/`:
+- **Sem instalar nada no sistema** (o caso de uma máquina de trabalho): baixar os `.deb` e extrair para um sysroot temporário, apontando `pkg-config`, linker e carregador para lá. Foi assim que a janela foi compilada e aberta em 10/12/2026 — **[conferido]**. Na raiz do repositório (onde está o `Cargo.toml`):
 
   ```bash
-  bash ferramentas/sysroot_gui_linux.sh            # baixa ~82 .deb (sem root) e extrai em /tmp
+  bash linux/ferramentas/sysroot_gui_linux.sh      # baixa ~82 .deb (sem root) e extrai em /tmp
   source /tmp/driverprecision-sysroot/env.sh
   cargo build && timeout 9 ./target/debug/driverprecision   # rc=124 = a janela abriu e ficou aberta
   ```
@@ -181,9 +181,9 @@ e compare o `headSha` com o commit sendo publicado e com os pais dele.
 
 ## Arquivos de build entraram no Git (`linux/target`)
 
-**[relatado — PR #3 → PR #4]**. O PR #3 entrou com 496 arquivos de `linux/target/` (binários, `.d`, `.rlib`): o commit foi feito com `git add -A` em um checkout que ainda não tinha o `linux/.gitignore`. **Solução aplicada:** remoção do índice no PR #4; `linux/.gitignore` com `/target` está no `main` **[conferido]**.
+**[relatado — PR #3 → PR #4]**. O PR #3 entrou com 496 arquivos de `linux/target/` (binários, `.d`, `.rlib`): o commit foi feito com `git add -A` em um checkout que ainda não tinha o `linux/.gitignore`. **Solução aplicada:** remoção do índice no PR #4; desde então o `target/` do cargo está no `.gitignore` **[conferido]** — `/target/` no `.gitignore` da raiz desde 11/12/2026, quando o workspace (e a pasta `target/`, com ela) saiu de `linux/` para a raiz; antes era `/target` no `linux/.gitignore`.
 
-**Prevenção.** Antes de commitar: `git status --short | grep target` tem de voltar vazio. Os objetos daquele commit continuam no histórico do Git (o repositório ocupa cerca de 24 MB no GitHub — **[hipótese]**: em boa parte por causa disso); reescrever o histórico para removê-los só com autorização explícita do mantenedor.
+**Prevenção.** Antes de commitar: `git status --short | grep target` tem de voltar vazio. Se o workspace do Cargo mudar de lugar, o `.gitignore` tem de acompanhar **antes** de qualquer `git add`: a pasta `target/` do cache de build passa a ficar sem ignore no caminho novo. Os objetos daquele commit continuam no histórico do Git (o repositório ocupa cerca de 24 MB no GitHub — **[hipótese]**: em boa parte por causa disso); reescrever o histórico para removê-los só com autorização explícita do mantenedor.
 
 ## O pull request foi mergeado e nenhuma execução do Actions começou
 

@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
 # Monta o .deb do DriverPrecision Linux sem ferramentas de build Debian (só dpkg-deb).
-# Uso: ./pacote.sh [caminho-do-binário]  — o binário já tem que estar compilado em release.
-# A versão vem do Cargo.toml (cargo metadata), então nunca diverge do código.
+# Uso (na raiz do repositório): linux/pacote.sh [caminho-do-binário] — o binário já tem que estar
+# compilado em release; o caminho dado é relativo à raiz. O workspace do Cargo (Cargo.toml, crates/)
+# está na raiz; o `target/` também. A versão vem do Cargo.toml (cargo metadata, pacote
+# `driverprecision`), então nunca diverge do código.
 set -euo pipefail
-cd "$(dirname "$0")"
-
+cd "$(dirname "$0")/.."
 RAIZ="$(pwd)"
 BINARIO="${1:-$RAIZ/target/release/driverprecision}"
 [ -x "$BINARIO" ] || { echo "binário não encontrado: $BINARIO (rode cargo build --release antes)" >&2; exit 1; }
 
-VERSAO=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+VERSAO=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next((p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "driverprecision"), ""))')
+[ -n "$VERSAO" ] || { echo "versão do pacote driverprecision não achada no cargo metadata" >&2; exit 1; }
 ESTAGIO=$(mktemp -d)
 trap 'rm -rf "$ESTAGIO"' EXIT
 
 # ---------------------------------------------------------------- árvore do pacote
 install -Dm755 "$BINARIO" "$ESTAGIO/usr/bin/driverprecision"
 install -Dm755 "$RAIZ/target/release/driverprecision-priv" "$ESTAGIO/usr/bin/driverprecision-priv"
-install -Dm644 pacote/driverprecision.desktop "$ESTAGIO/usr/share/applications/driverprecision.desktop"
-install -Dm644 pacote/com.driverprecision.policy "$ESTAGIO/usr/share/polkit-1/actions/com.driverprecision.policy"
-install -Dm644 ../assets/logo_44.png "$ESTAGIO/usr/share/icons/hicolor/64x64/apps/driverprecision.png"
-install -Dm644 ../assets/logo.png "$ESTAGIO/usr/share/icons/hicolor/256x256/apps/driverprecision.png"
-install -Dm644 ../README.md "$ESTAGIO/usr/share/doc/driverprecision/README.md"
-install -Dm644 ../LICENSE "$ESTAGIO/usr/share/doc/driverprecision/copyright"
+install -Dm644 linux/pacote/driverprecision.desktop "$ESTAGIO/usr/share/applications/driverprecision.desktop"
+install -Dm644 linux/pacote/com.driverprecision.policy "$ESTAGIO/usr/share/polkit-1/actions/com.driverprecision.policy"
+install -Dm644 assets/logo_44.png "$ESTAGIO/usr/share/icons/hicolor/64x64/apps/driverprecision.png"
+install -Dm644 assets/logo.png "$ESTAGIO/usr/share/icons/hicolor/256x256/apps/driverprecision.png"
+install -Dm644 README.md "$ESTAGIO/usr/share/doc/driverprecision/README.md"
+install -Dm644 LICENSE "$ESTAGIO/usr/share/doc/driverprecision/copyright"
 
 # ---------------------------------------------------------------- DEBIAN/control
 mkdir "$ESTAGIO/DEBIAN"

@@ -76,7 +76,7 @@ const ALTURA_LINHA: f32 = 30.0;
 const ALTURA_REPAROS: f32 = 66.0;
 
 /// Logo do app (a mesma do Windows), embutida no binário.
-const LOGO_PNG: &[u8] = include_bytes!("../../../../../assets/logo_88.png");
+const LOGO_PNG: &[u8] = include_bytes!("../../../../assets/logo_88.png");
 
 /// As páginas, na ordem do menu (o Windows abre em Drivers; aqui também).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
