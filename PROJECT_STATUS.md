@@ -11,7 +11,7 @@ Foto do DriverPrecision em **10/12/2026** (atualizada depois da correção do he
 | Plataforma | Versão publicada | Estado |
 |---|---|---|
 | Windows (Python/Tkinter) | **v1.6.1** (08/12/2026) | Completa, em produção. Correções de segurança e integridade da auditoria. |
-| Linux (Rust/egui) | **linux-v0.2.2** (10/12/2026); **0.3.0 pronta para publicar** (11/12/2026) | As quatro páginas funcionam **para leitura**. A 0.3.0 acrescenta SMART de verdade (lido sem senha), reparos da Saúde (DNS, impressão, temporários, cache do apt) e Otimização que aplica (swappiness 10, TRIM agora, cache do apt), com confirmação antes da senha. **Nenhuma ação com senha ainda foi executada de verdade.** |
+| Linux (Rust/egui) | **linux-v0.3.0** (11/12/2026) | As quatro páginas funcionam **para leitura**. A 0.3.0 traz SMART de verdade (lido sem senha), reparos da Saúde (DNS, impressão, temporários, cache do apt) e Otimização que aplica (swappiness 10, TRIM agora, cache do apt), com confirmação antes da senha. **Nenhuma ação com senha ainda foi executada de verdade.** |
 | Windows (Rust) | — | Não começou. Próxima fase. |
 | macOS | — | Não começou. |
 
@@ -33,7 +33,7 @@ Em uma frase: o Windows está pronto e publicado; o Linux está publicado com o 
 - Helper privilegiado (`driverprecision-priv`): instalar, remover, firmware, TRIM e desfazer, sempre com registro antes de executar; o caminho feliz é testado com um executor falso.
 - 73 testes (5 + 36 + 32), sem precisar de display nem de root.
 
-**Linux 0.3.0 (no `main`, ainda sem release)** **[conferido — código, testes, linha de comando; não validado em uso]**
+**Linux v0.3.0** **[conferido — código, testes, linha de comando; não validado em uso]**
 
 - *Saúde do disco (SMART)* lido de verdade pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22)).
 - Helper: `swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, com registro e desfazer (o swappiness é o único com reverso).
@@ -123,7 +123,7 @@ Tudo abaixo foi **executado em 10/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 Na ordem combinada com o mantenedor **[relatado]**:
 
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), junto com o texto de notas e título em `release-linux.yml` (problema 4) e o `.desktop` (problema 5).
-2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026** (PR #16, #17 e o da janela): Otimização que aplica (swappiness 10, TRIM agora, cache do apt), Reparos da Saúde (cache DNS, impressão travada, temporários, cache do apt) e SMART real (pelo udisks2). Falta: publicar a `linux-v0.3.0`.
+2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026** (PR #16, #17 e o da janela): Otimização que aplica (swappiness 10, TRIM agora, cache do apt), Reparos da Saúde (cache DNS, impressão travada, temporários, cache do apt) e SMART real (pelo udisks2). A `linux-v0.3.0` foi publicada em 11/12/2026.
 3. **Validar o Linux 0.3.0 em uso**: menu lateral clicável, instalar um componente com a senha, *Atualizar firmware*, *Desfazer* e os seis reparos/otimizações com o diálogo de confirmação. O mantenedor só testa quando estiver tudo finalizado.
 4. **Port do Windows para Rust**, reaproveitando `dp-core` e trocando só `dp-platform`; `tests/test_integridade.py` é a especificação ([D-18](DECISIONS.md#d-18)). Começa quando o mantenedor mandar.
 5. macOS.
