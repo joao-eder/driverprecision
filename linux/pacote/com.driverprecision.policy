@@ -6,8 +6,8 @@
   <action id="com.driverprecision.priv">
     <description>Run DriverPrecision system actions</description>
     <description xml:lang="pt">Executar ações do sistema pelo DriverPrecision</description>
-    <message>DriverPrecision wants to install or remove packages and update firmware. Type your password to allow it.</message>
-    <message xml:lang="pt">O DriverPrecision quer instalar ou remover pacotes e atualizar firmware. Digite a sua senha para permitir.</message>
+    <message>DriverPrecision wants to do system maintenance: install or remove packages, update firmware, tune memory use (swappiness), trim the SSD and clear caches, stuck print queues and old temporary files. Type your password to allow it.</message>
+    <message xml:lang="pt">O DriverPrecision quer fazer manutenção no sistema: instalar ou remover pacotes, atualizar firmware, ajustar o uso da memória (swappiness), fazer TRIM do SSD e limpar caches, filas de impressão travadas e arquivos temporários antigos. Digite a sua senha para permitir.</message>
     <defaults>
       <allow_any>auth_admin_keep</allow_any>
       <allow_inactive>auth_admin_keep</allow_inactive>

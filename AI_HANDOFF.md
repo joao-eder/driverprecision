@@ -144,7 +144,7 @@ python -m unittest discover -s tests -v        # roda no Windows e no Linux (129
 
 ```
 cd linux
-cargo test                                     # 49 testes, sem precisar de display nem root
+cargo test                                     # 68 testes, sem precisar de display nem root
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 cargo run --                                   # abre a janela
 cargo run -- saude | drivers | jogos | otimiza [--json]

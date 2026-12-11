@@ -32,14 +32,15 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: joao-eder <joao70eder@gmail.com>
-Depends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1, polkitd
-Suggests: smartmontools, fwupd, ubuntu-drivers-common
+Depends: libc6 (>= 2.39), libgcc-s1, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libfontconfig1, polkitd, procps
+Suggests: smartmontools, fwupd, ubuntu-drivers-common, cups-daemon, cups-client
 Homepage: https://github.com/joao-eder/driverprecision
 Description: DriverPrecision — Seu PC em dia (Linux)
  Saúde do PC, drivers e firmware (LVFS), componentes de jogos e otimização
  em uma olhada só, com a mesma interface do app do Windows. A verificação é
- somente leitura; as ações (instalar pacotes, atualizar firmware) passam pelo
- driverprecision-priv via pkexec, com registro para desfazer.
+ somente leitura; as ações (instalar pacotes, atualizar firmware, ajustar o
+ swappiness, TRIM, limpezas) passam pelo driverprecision-priv via pkexec, com
+ registro para desfazer.
 CABECA
 
 # ---------------------------------------------------------------- DEBIAN/conffiles? não há. md5sums:
