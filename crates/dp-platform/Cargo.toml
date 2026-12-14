@@ -9,6 +9,26 @@ repository.workspace = true
 
 [dependencies]
 dp-core = { workspace = true }
+
+# Linux: statvfs (espaço em disco) e as leituras de /proc e /sys do módulo `linux`; serde só é
+# usado para ler o JSON do `pro status` e do `fwupdmgr`.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-libc = { workspace = true }
+
+# Windows: o registro (advapi32), a janela dos comandos (kernel32) e o IsUserAnAdmin (shell32).
+# Só estas cinco áreas das chamadas do Windows são compiladas; o resto do windows-sys não entra.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
+# HTTPS do Windows, com a verificação de certificado do próprio sistema (SChannel): sem gzip,
+# sem cookies, sem leitura de variáveis de ambiente de proxy (o port decide o proxy, como o
+# Python faz: ambiente OU registro). O `native-tls-no-default` não embute a lista Mozilla de
+# raízes; as raízes são as do Windows (RootCerts::PlatformVerifier).
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }

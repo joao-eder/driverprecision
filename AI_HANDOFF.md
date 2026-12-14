@@ -37,16 +37,16 @@ Repositório: <https://github.com/joao-eder/driverprecision> (público, licença
 
 O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** no fim das cópias locais deste arquivo (a cópia do repositório é genérica de propósito).
 
-## 3. Estado atual (11/12/2026)
+## 3. Estado atual (14/12/2026)
 
 | | Versão publicada | Situação |
 |---|---|---|
 | **Windows** (Python/Tkinter) | **v1.6.1** — release de 08/12/2026 (`DriverPrecision.exe`, `.zip` do código-fonte, `SHA256SUMS.txt`) | **Completa e em produção.** Correções de segurança e integridade da auditoria. Continua recebendo correções até o port para Rust. |
 | **Linux** (Rust/egui) | **linux-v0.4.0** — 11/12/2026 (`driverprecision_0.4.0-1_amd64.deb`; publicada pelo workflow logo depois do merge) | As quatro páginas no modelo do app do Windows: caixinha, *Instalar*/*Aplicar*, *Desfazer* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)); *Otimização* com os 8 ajustes. A janela foi refeita depois de o mantenedor testar a 0.3.0 (botões difíceis de clicar; *Otimização* que só verificava). Em 11/12/2026 o mantenedor testou a 0.4.0 e aprovou a janela **[relatado]**. **Nenhuma ação com senha foi relatada como executada de verdade**: falta a validação em uso pelo mantenedor. |
-| **Windows em Rust** | — | **Em andamento**: autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)), ainda sem código do Windows nessa data; a etapa 1 (workspace do Cargo na raiz, `crates/`) foi feita no PR #23. As etapas estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos). |
+| **Windows em Rust** | — | **Em andamento**: autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)). Etapa 1 no PR #23 (workspace do Cargo na raiz); **etapa 2 no PR #24 (14/12/2026)**: a base da plataforma Windows em `crates/dp-platform/src/windows/` — registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch` e proxy/HTTP —, atrás de traits com falsos, mais o CI `Rust (Windows)` ([D-26](DECISIONS.md#d-26)). As demais etapas estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos). |
 | **macOS** | — | Não começou. |
 
-Última verificação executada **[conferido, 11/12/2026, Ubuntu 24.04.5, ramo da 0.4.0]**: 133 testes do Rust passaram com a janela (105 sem ela: `dp-core` 9, `dp-platform` 53, `dp-priv` 43; e 28 da janela); `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; a janela nova foi aberta em X11 e recebeu cliques de verdade (menu, marcação, confirmação e cancelamento, *Detalhes*). Os 129 testes do Python passaram em 10/12/2026 e o Python não mudou desde então. O que **não** foi executado nessa data: integração em Windows real (só existe no GitHub Actions), `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina), e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
+Última verificação executada **[conferido, 14/12/2026, Ubuntu 24.04.5 e `windows-latest`, ramo `rust-base-windows`]**: **198 testes do Rust** passaram com a janela (170 sem ela: `dp-core` 13, `dp-platform` 114, `dp-priv` 43; e 28 da janela); `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` limpos; clippy cruzado para `x86_64-pc-windows-msvc` limpo (toolchain isolada em `/tmp/opencode/rustup`); **54.618 vetores diferenciais** do porto do `urllib`/`fnmatch`/proxy iguais ao Python 3.12.3; e o CI `Rust (Windows)` passou no `windows-latest` (59 s). Os 129 testes do Python passaram em 10/12/2026 e o Python não mudou desde então. O que **não** foi executado: nada do Rust em **máquina Windows de uso** (só a compilação cruzada e o `windows-latest`), integração em Windows real, `ruff`/`mypy`/`bandit`/`pip-audit`/cobertura (não instalados na máquina) e qualquer ação com senha no Linux. Detalhes em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
 
 ## 4. História (o essencial)
 
@@ -59,6 +59,7 @@ O caminho exato da cópia local e do backup, nesta máquina, está no **anexo** 
 7. **11/12/2026 — linux-v0.3.0** (PR #16 a #19): ações novas no helper, SMART pelo udisks2 ([D-22](DECISIONS.md#d-22)), itens com ação e diálogo de confirmação ([D-23](DECISIONS.md#d-23)). O mantenedor testou e relatou botões difíceis de clicar e uma tela *Otimização* que só verificava.
 8. **11/12/2026 — linux-v0.4.0: a janela refeita no modelo do Windows** (PR #20; [D-24](DECISIONS.md#d-24)): caixinhas e barra de seleção, *Aplicar* em lote com uma senha, os 8 ajustes da Otimização, *Desfazer* por ajuste, área *Reparos* na Saúde, categorias sem colapso, botões sempre no lugar e redesenho a cada mudança de estado.
 9. **11/12/2026 — o mantenedor testou a 0.4.0 e autorizou o port do Windows para Rust** ([D-25](DECISIONS.md#d-25)): aprovou a janela ("nessa você acertou"), perguntou se é correto o Linux ter bem menos ajustes que o Windows (é: 8 contra 52 no catálogo do Windows — a maioria deles só existe no Windows) e pediu o port "perfeito", sem mexer na versão do Windows.
+10. **14/12/2026 — etapa 2 do port do Windows para Rust** (PR #24): a base da plataforma Windows em `crates/dp-platform/src/windows/` — registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch` e proxy/HTTP —, atrás de traits com implementações falsas, compilando em qualquer sistema; paridade conferida com 54.618 vetores diferenciais do Python 3.12.3 e CI novo `Rust (Windows)` ([D-26](DECISIONS.md#d-26)). O Python do Windows não foi tocado.
 
 O histórico completo, com datas e justificativas de cada mudança, está no [CHANGELOG.md](CHANGELOG.md) e nos pull requests do repositório.
 
@@ -67,7 +68,7 @@ O histórico completo, com datas e justificativas de cada mudança, está no [CH
 Duas implementações independentes no mesmo repositório, sem código compartilhado:
 
 - **Windows — Python 3.10+ só com biblioteca padrão + Tkinter.** 7 módulos na raiz (6.647 linhas): `driverprecision.py` é o núcleo (inventário, fontes de driver, avaliação, download, instalação, linha de comando); `driverprecision_gui.py`/`_abas.py`/`_tema.py` são a interface; `_jogos.py`, `_otimiza.py` e `_saude.py` são os domínios. Vira `DriverPrecision.exe` com PyInstaller.
-- **Linux — Rust + `egui`/`eframe`.** Workspace em `linux/` com 4 crates (12.903 linhas em 11/12/2026): `dp-core` (regras puras, sem chamada de sistema), `dp-platform` (leitura do sistema atrás da trait `Fonte`), `driverprecision` (janela e linha de comando) e `dp-priv` (o único binário com privilégio). Vira `.deb` com `linux/pacote.sh`.
+- **Linux — Rust + `egui`/`eframe`.** Workspace na raiz (`Cargo.toml`, `crates/`, desde 11/12/2026) com 4 crates (12.903 linhas em 11/12/2026): `dp-core` (regras puras, sem chamada de sistema), `dp-platform` (leitura do sistema atrás da trait `Fonte`, mais a base do Windows em `src/windows/` desde 14/12/2026), `driverprecision` (janela e linha de comando) e `dp-priv` (o único binário com privilégio). Vira `.deb` com `linux/pacote.sh`.
 - **Ferramentas:** GitHub Actions (5 workflows: CI, Integração em Windows real, Rust, Release e Release Linux), Ruff, mypy, Bandit, coverage, pip-audit, PyInstaller, `dpkg-deb`, polkit/`pkexec`.
 
 O desenho em detalhe, os fluxos e as dependências estão em [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -104,6 +105,7 @@ As 25 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 
 - Windows v1.6.1: drivers por peça com sete fontes, jogos, ajustes com desfazer transacional (**52 no catálogo: 34 na tela Otimização e 33 na Escritório, 16 nas duas, 1 fora das telas só para desfazer — conferido em 11/12/2026 executando o código; os documentos diziam 30 + 30**), Saúde com reparos, interface própria, linha de comando, `.exe` publicado com CI + teste em Windows real. **[relatado — CHANGELOG; contagem conferida]**
 - Linux v0.4.0: as quatro páginas lendo a máquina real, no modelo do app do Windows (marcação por caixinha, *Instalar*/*Aplicar*, *Desfazer*, confirmação antes da senha); *Otimização* com os 8 ajustes ([D-24](DECISIONS.md#d-24)); linha de comando `saude|drivers|jogos|otimiza [--json]`; `.deb` com dois binários, atalho de menu, ícones e política do polkit; CI próprio; helper privilegiado com registro para desfazer, testado com executor falso. **[conferido — código, testes, empacotamento e cliques na janela em X11; não validado em uso com senha]**
+- Base do Windows em Rust (etapa 2, 14/12/2026): `crates/dp-platform/src/windows/` com registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch` e proxy/HTTP, atrás de traits com falsos; o módulo compila no Linux e no Windows; **61 testes novos na base** e 54.618 vetores diferenciais iguais ao Python 3.12.3; CI `Rust (Windows)` verde em 59 s no PR #24. **[conferido — Linux e `windows-latest`; não executado em máquina Windows de uso]**
 
 **Incompleto (Linux)**
 
@@ -113,7 +115,7 @@ As 25 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 - Continuam só medindo, por decisão do mantenedor: programas da sessão, `~/.cache`, revisões de snap, relógio, `autoremove` (perfil de energia passou a ter ajuste na 0.4.0, por pedido do mantenedor).
 - O helper aceita `remover`, mas a janela não tem botão para ele (só pelo *Desfazer*).
 
-**Incompleto (geral):** Windows em Rust (em andamento desde 11/12/2026: autorizado pelo mantenedor, [D-25](DECISIONS.md#d-25), sem código nessa data; etapas em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos)); macOS (não começado).
+**Incompleto (geral):** Windows em Rust (em andamento desde 11/12/2026, [D-25](DECISIONS.md#d-25); etapa 2 concluída em 14/12/2026, [D-26](DECISIONS.md#d-26); as etapas 3 a 8 estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos)); macOS (não começado).
 
 **Problema conhecido principal — helper privilegiado do Linux [conferido por reprodução em 10/12/2026; corrigido na v0.2.2, falta validar em uso]:** na v0.2.1, `driverprecision-priv` mandava para o `apt-get` os verbos em português (`instalar`/`remover`), que o apt recusa; o *Desfazer* invertia a direção duas vezes; o registro não era zerado após desfazer; e `firmware`/`trim` executavam mesmo quando não conseguiam registrar. O CI não pegava porque não executa o `pkexec`. Na 0.2.2: o helper chama `install`/`remove`; o *Desfazer* reverte uma única vez e tira do registro o que desfez (a etapa que falha fica para a próxima tentativa); **sem registro, nenhuma ação executa**; ação que o próprio programa recusou sai do registro (não há o que desfazer); o registro traz data e hora legíveis. Como o CI continua sem `pkexec`, o caminho feliz é testado com um executor falso passado por parâmetro (13 testes em `crates/dp-priv/src/main.rs`, que o `cargo test` do CI roda). Sintoma, causa, reprodução e correção em [TROUBLESHOOTING.md](TROUBLESHOOTING.md#linux-v021-botão-instalar-e-desfazer-não-funcionam).
 
@@ -126,7 +128,7 @@ As 25 decisões, com alternativas e estado, estão em [DECISIONS.md](DECISIONS.m
 1. ~~Corrigir o helper privilegiado do Linux e publicar a `linux-v0.2.2`.~~ **Feito em 10/12/2026** (PR #14), com o texto de notas e título em `release-linux.yml`.
 2. ~~Fechar o que falta no Linux (0.3.0)~~ — **código pronto em 11/12/2026**, em três PRs: (1) ações novas no helper (`swappiness`, `apt-limpar`, `dns-limpar`, `tmp-limpar`, `impressao-destravar`, PR #16); (2) SMART real pelo udisks2, sem senha ([D-22](DECISIONS.md#d-22), PR #17); (3) os itens com ação, o botão e o diálogo de confirmação na janela ([D-23](DECISIONS.md#d-23)). A `linux-v0.3.0` foi publicada em 11/12/2026 **[relatado — execução do workflow]**.
 3. **Validar o Linux 0.4.0 em uso** (o mantenedor só testa quando estiver tudo finalizado): ele testou a 0.4.0 e aprovou a janela em 11/12/2026 **[relatado]**; falta o relato das ações com senha — instalar com a senha, *Atualizar firmware*, aplicar e desfazer os 8 ajustes da Otimização e os três reparos da Saúde — e abrir a janela no Wayland nativo (só foi clicada em X11).
-4. **Port do Windows para Rust** (autorizado pelo mantenedor em 11/12/2026, [D-25](DECISIONS.md#d-25)): mesmo comportamento do app Python v1.6.1, reaproveitando `dp-core` e trocando a camada de plataforma — `tests/test_integridade.py` é a especificação. As oito etapas estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos); a primeira (o workspace Rust na raiz, com `crates/`) foi feita em 11/12/2026 (PR #23). O Python v1.6.1 não é alterado nem retirado enquanto o port não for validado em uso.
+4. **Port do Windows para Rust** (autorizado pelo mantenedor em 11/12/2026, [D-25](DECISIONS.md#d-25)): mesmo comportamento do app Python v1.6.1, reaproveitando `dp-core` e trocando a camada de plataforma — `tests/test_integridade.py` é a especificação. As oito etapas estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos); a primeira (o workspace Rust na raiz, com `crates/`) foi feita em 11/12/2026 (PR #23) e a segunda (a base do Windows em `crates/dp-platform/src/windows/`, com CI no Windows) em 14/12/2026 (PR #24, [D-26](DECISIONS.md#d-26)). O Python v1.6.1 não é alterado nem retirado enquanto o port não for validado em uso.
 5. macOS.
 
 A lista viva de tarefas está em [PROJECT_STATUS.md](PROJECT_STATUS.md#próximos-objetivos).
@@ -153,6 +155,14 @@ cargo build --release --no-default-features -p driverprecision   # só a linha d
 linux/pacote.sh                                # monta o .deb (precisa de cargo build --release); sai em target/debian/
 ```
 
+**Base do Windows em Rust** (confere sem máquina Windows, com a toolchain isolada; [TROUBLESHOOTING.md](TROUBLESHOOTING.md#windows-em-rust-conferir-a-base-sem-uma-máquina-windows)):
+
+```
+export PATH=$HOME/.cargo/bin:$PATH
+RUSTUP_HOME=/tmp/opencode/rustup CARGO_TARGET_DIR=/tmp/opencode/target-windows \
+  cargo clippy --all-targets -p dp-core -p dp-platform --target x86_64-pc-windows-msvc -- -D warnings
+```
+
 Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/driverprecision/releases/latest) ou [Linux](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.4.0)) e confira o `SHA256SUMS.txt`.
 
 ## 11. Arquivos importantes
@@ -163,7 +173,7 @@ Como usuário final: baixe da release ([Windows](https://github.com/joao-eder/dr
 | `driverprecision_otimiza.py` | Motor dos ajustes (backup transacional). Ajuste novo = dado novo. |
 | `tests/test_integridade.py` | Os contratos de segurança/integridade. **É a especificação do Rust.** |
 | `tests/integracao_windows.py` | Integração em Windows real (roda no Actions). |
-| `crates/dp-core`, `dp-platform` | Regras puras e leitura do sistema atrás da trait `Fonte`. |
+| `crates/dp-core`, `dp-platform` | Regras puras e leitura do sistema atrás da trait `Fonte`. `dp-platform/src/windows/` é a base do Windows (registro, comandos, arquivos, texto, rede) atrás de traits; só o I/O real é `#[cfg(windows)]` ([D-26](DECISIONS.md#d-26)). |
 | `Cargo.toml`, `Cargo.lock` (raiz) | O workspace do Cargo, com os crates em `crates/` (desde 11/12/2026; antes em `linux/`). |
 | `crates/driverprecision/src/gui/` | A janela do Linux (pasta, desde a 0.4.0). Paleta igual à do Windows e o modelo de uso também ([D-24](DECISIONS.md#d-24)). Ação nova: entra em `pedidos.rs` e ganha teste em `testes.rs`. |
 | `crates/dp-priv/src/main.rs` | O binário privilegiado. Roda como root: ação nova entra na lista fechada de `atender`, com teste usando o executor falso. |

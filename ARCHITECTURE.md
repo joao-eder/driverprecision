@@ -20,7 +20,7 @@ O DriverPrecision existe hoje em **duas implementações no mesmo repositório**
 | Entrega | `DriverPrecision.exe` (PyInstaller) | `driverprecision_0.4.0-1_amd64.deb` |
 | Telas | Drivers, Jogos, Otimização, Escritório, Saúde do PC | Saúde do PC, Drivers e firmware, Jogos, Otimização (as quatro com caixinha, *Aplicar*/*Instalar*, *Desfazer* e confirmação) |
 
-As duas compartilham o visual (paleta, menu lateral, tabela com categorias) e os **princípios de segurança** (leitura livre, escrita com confirmação, original guardado antes de mudar, nenhum comando por shell), mas **não compartilham código**. A versão em Python é a que está em produção no Windows; a versão em Rust é a base da próxima versão nas três plataformas (Windows, Linux, macOS).
+As duas compartilham o visual (paleta, menu lateral, tabela com categorias) e os **princípios de segurança** (leitura livre, escrita com confirmação, original guardado antes de mudar, nenhum comando por shell), mas **não compartilham código**. A versão em Python é a que está em produção no Windows; a versão em Rust é a base da próxima versão nas três plataformas (Windows, Linux, macOS). O port do Windows para Rust começou em 11/12/2026 ([D-25](DECISIONS.md#d-25)); a base da plataforma Windows já está no workspace, em `crates/dp-platform/src/windows/` (etapa 2, ver [3.5](#35-base-do-windows-em-rust-etapa-2)).
 
 ```
 repositório/
@@ -32,11 +32,14 @@ repositório/
 ├── driverprecision_saude.py      diagnóstico e reparos da Saúde do PC
 ├── driverprecision_tema.py       tema escuro, menu lateral e widgets
 ├── tests/                        testes de unidade e a integração em Windows real
-├── linux/                        versão em Rust (workspace Cargo de 4 crates)
+├── Cargo.toml, Cargo.lock        workspace do Rust (crates/, desde 11/12/2026)
+├── crates/                       4 crates: dp-core, dp-platform, driverprecision e dp-priv
+│   └── dp-platform/src/windows/  base do port do Windows (etapa 2; também compila no Linux)
+├── linux/                        empacotamento do .deb e ferramentas do Linux
 │   └── pacote/                   .desktop e política do polkit que vão no .deb
 ├── docs/                         COMO-FUNCIONA.md e capturas de tela
 ├── assets/                       logo e ícone
-└── .github/workflows/            CI, integração e releases (5 workflows)
+└── .github/workflows/            CI, integração e releases (6 workflows)
 ```
 
 ## 2. Windows (Python)
@@ -88,7 +91,7 @@ Cada aba roda o trabalho longo em uma thread própria (`Aba.trabalhar`) e manda 
 - Só HTTPS, sem redirecionamento para HTTP; domínio conferido para NVIDIA e AMD; XML dos catálogos sem DTD/entidades e com limite de tamanho.
 - O que sai da máquina (Hardware IDs, modelo, identificadores de produto) está tabulado em [SECURITY.md](SECURITY.md#rede).
 
-## 3. Linux (Rust)
+## 3. Rust: Linux e a base do Windows
 
 ### 3.1 Crates [conferido]
 
@@ -190,6 +193,29 @@ Limites de cada ação nova (v0.3.0): `swappiness` só aceita 0 a 100 e é **rec
 - `linux/pacote.sh` monta o `.deb` só com `dpkg-deb`: `usr/bin/driverprecision`, `usr/bin/driverprecision-priv`, `.desktop`, ícones, política do polkit, README e licença. A versão vem do `Cargo.toml` (`cargo metadata`), então não diverge do código.
 - O `.deb` 0.4.0 declara dependência de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1`, `polkitd` e `procps` **[conferido em 11/12/2026, montagem local]**.
 
+### 3.5 Base do Windows em Rust (etapa 2) [conferido em 14/12/2026]
+
+O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda com a tela: `crates/dp-platform/src/windows/`, com as regras copiadas do Python 3.12.3 e o I/O real atrás de traits ([D-26](DECISIONS.md#d-26)).
+
+| Módulo | O que tem | I/O real |
+|---|---|---|
+| `texto.rs` + `texto/tabelas.rs` | `repr` de `str`/`bytes`/lista, `strip`/`isspace` do Python, `unescape`, decodificação `utf-16le`/`cp850`/`base64`, normalização NFKC para a conferência do *netloc* | — |
+| `registro.rs` | `Raiz`, `Valor`, a trait `Registro` (`get`, `set`, `delete`, `subkeys`), `dados_do_valor`/`de_bytes` com os tipos do `winreg` | `RegistroReal` (`RegCreateKeyExW`/`RegQueryValueExW`/`RegDeleteValueW`, visão 64 bits) |
+| `comandos.rs` | `Opcoes`, `Execucao`, a trait `Comandos` (lista de argumentos, sem shell, timeout, ambiente filtrado) | `ComandosReal` (`CreateProcess` via `std::process`, sem janela) |
+| `arquivos.rs` | gravação atômica e leitura tolerante (o backup e o cache do app) | `ArquivosReal` |
+| `rede/url.rs` | `urllib.parse`: `urlsplit`/`urlparse` com `_splitnetloc`, `_checknetloc` e IPv6, `urljoin`, `quote`/`quote_latin1`/`unquote`, `url_valida` | — |
+| `rede/glob.rs` | `fnmatch`/`translate` (listas, faixas esquisitas, `normcase` do Windows) | — |
+| `rede/mod.rs` | proxy do ambiente e do registro, `no_proxy`, `_parse_proxy`, `ProxyHandler`; pedido HTTP e redirecionamento seguro, `http_get` com 3 tentativas e pausa injetável | `TransporteReal` (`ureq` com as raízes do Windows) |
+| `falso.rs` | `RegistroFalso`, `ComandosFalso` e `TransporteFalso` para os testes | — |
+
+Regras de desenho:
+
+- **O módulo `windows` compila em qualquer sistema.** Só `RegistroReal`, `ComandosReal`, o `IsUserAnAdmin` real e o `TransporteReal` são `#[cfg(windows)]`; por isso as regras e os vetores rodam no CI do Linux e na máquina do mantenedor.
+- **A paridade vem do fonte, não da memória.** Os testes foram gerados contra o Python 3.12.3: 3.945 vetores de `urllib.parse`/`url_valida`, 31.500 de fuzz de URL, 15.000 de `fnmatch` e 4.173 de proxy/registro/`_parse_proxy` em 14/12/2026, todos iguais. Os geradores ficam fora do repositório (o CI Python exige só os `.py` do app); a receita está no próprio teste.
+- **A versão e o `User-Agent`** vêm de `CARGO_PKG_VERSION` (`0.4.0`), não do `VERSION` do Python (`1.6.1`); o número da versão do Windows em Rust é decisão do mantenedor ([D-15](DECISIONS.md#d-15)).
+- **O mapa de ambiente chega em maiúsculas**, como o `os.environ` do Windows; o `std::env::vars` do Rust preserva a caixa, então quem monta o mapa precisa aplicar `upper` (o `getproxies_environment` do Python conta com isso).
+- **O que ainda não existe:** as regras dos drivers, os 52 ajustes, Jogos, Saúde, download/instalação, a linha de comando e a janela do Windows. Elas entram nas etapas 3 a 8.
+
 ## 4. Integração contínua e releases [conferido nos workflows]
 
 | Workflow | Nome no GitHub | Dispara quando | O que faz |
@@ -198,13 +224,15 @@ Limites de cada ação nova (v0.3.0): `swappiness` só aceita 0 a 100 e é **rec
 | `integracao.yml` | Integração (Windows real) | push em `main` que toque em `driverprecision*.py`, `tests/**`, `assets/**`, `requirements-build.txt` ou nos workflows de integração/release; ou manual | Roda `tests/integracao_windows.py` em `windows-2022` e `windows-2025`: aplicar e desfazer cada ajuste, instalar componentes, consultar os catálogos, abrir a janela e o `.exe`. |
 | `release.yml` | Release | depois da Integração concluída em `main`; tag `v*.*.*`; ou manual | **Portão** (CI e Integração aprovados no commit ou em até 6 ancestrais, comparando `headSha` localmente, com 6 tentativas de 30 s) → testes → PyInstaller → `.exe`, `.zip` do código-fonte e `SHA256SUMS.txt` → cria a tag `vX.Y.Z` e a release. Pula se a release já existe. |
 | `rust.yml` | Rust (Linux) | push em `main` e PR que toquem em `crates/**`, `Cargo.toml`, `Cargo.lock`, `assets/**`, `linux/**` ou no próprio workflow; ou manual | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, build com e sem a janela, as 4 páginas no runner, recusa de injeção no helper, e o `.deb` montado e conferido. |
+| `rust-windows.yml` | Rust (Windows) | mesmos caminhos do `Rust (Linux)` | `cargo fmt --check`, `cargo clippy --all-targets -p dp-core -p dp-platform -- -D warnings` e `cargo test -p dp-core -p dp-platform` em `windows-latest`. Nesta etapa só a base existe em Rust; os `-p` crescem nas etapas seguintes. |
 | `release-linux.yml` | Release (Linux) | tag `linux-v*.*.*` ou manual | **Portão** (Rust aprovado no commit ou em ancestral) → `.deb` + `SHA256SUMS.txt` → release `linux-vX.Y.Z` se ainda não existir. |
 
 Consequências práticas desse desenho:
 
 - Um commit que só muda documentação **não** dispara `Integração` nem `Rust (Linux)` (filtro de caminho) — por isso os portões aceitam CI aprovado num ancestral.
 - `gh run list --commit SHA` devolve vazio neste repositório; os portões comparam o `headSha` localmente. Não "corrija" isso voltando a usar `--commit`.
-- Um PR que toque `crates/**`, `Cargo.toml`, `Cargo.lock`, `assets/**` ou `linux/**` (inclusive `linux/README.md`) roda o CI do Rust (filtro de caminhos).
+- Um PR que toque `crates/**`, `Cargo.toml`, `Cargo.lock`, `assets/**` ou `linux/**` (inclusive `linux/README.md`) roda o CI do Rust, no Linux e no Windows (filtro de caminhos).
+- O CI do Windows ainda não compila a janela nem os binários do Linux: o `driverprecision` e o `dp-priv` continuam sendo o app do Linux, e o port do Windows cresce crate a crate.
 - O `.exe` do Windows e o `.deb` do Linux só saem depois do CI verde correspondente; a release Linux é separada (`linux-vX.Y.Z`) porque as duas versões caminham em ritmo diferente.
 
 ## 5. Dependências [conferido nos arquivos de configuração]
@@ -214,7 +242,7 @@ Consequências práticas desse desenho:
 | Programa Windows | **Nenhuma** fora da biblioteca padrão (regra do projeto). |
 | Build do `.exe` | `pyinstaller==6.11.1`, `pillow==13.0.0` e as dependências condicionais do Windows (`pefile`, `pywin32-ctypes`…), todas com hash em `requirements-build.txt` (`pip install --require-hashes`). |
 | Qualidade (CI) | `ruff==0.14.14`, `mypy==2.4.1`, `bandit==1.9.4`, `coverage==7.18.0`, `pip-audit==2.10.1` (`requirements-dev.txt`). |
-| Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `serde`/`serde_json`, `libc`; `egui_system_font_provider 0.38` só em dev-dependency (os testes da janela usam as fontes do sistema, como o eframe). Versões exatas travadas em `Cargo.lock`. |
+| Rust | `eframe 0.38` e `image 0.25` (só a feature `gui`), `egui_system_font_provider 0.38` só em dev-dependency (os testes da janela usam as fontes do sistema, como o eframe). No `dp-platform`: `libc`, `serde` e `serde_json` só no Linux; `windows-sys 0.61` (Foundation, Security, Registry, Threading, Shell) e `ureq 3.6` (`native-tls-no-default`, raízes do Windows) só no Windows. Versões exatas travadas em `Cargo.lock`. |
 | Sistema (Linux, em tempo de execução) | `apt-get`, `pkexec`/polkit, `dpkg-query`, `systemctl`, `timedatectl`, `systemd-analyze`, `powerprofilesctl`, `sysctl`, `gsettings` (ler e gravar os três ajustes da sessão, sem senha); opcionais: `fwupdmgr`, `ubuntu-drivers`, `pro`, `resolvectl` (limpar o cache DNS), `systemd-tmpfiles` (limpar temporários), `lpstat`/`cancel`/`cupsenable` (destravar impressão). |
 | Sistema (Linux, para compilar a janela) | `pkg-config`, `libx11-dev`, `libxcb1-dev`, `libxkbcommon-dev`, `libwayland-dev`, `libxkbcommon-x11-dev`, `libfontconfig1-dev`. |
 | Sistema (Windows) | PowerShell, WMI, `powercfg`, `bcdedit`, `expand.exe`, `pnputil`, `msiexec`, Windows Update (API WUA). |

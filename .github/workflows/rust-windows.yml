@@ -1,0 +1,33 @@
+name: Rust (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", "assets/**", "linux/**", ".github/workflows/rust-windows.yml"]
+  pull_request:
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", "assets/**", "linux/**", ".github/workflows/rust-windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Actions fixadas por commit (mesmo padrão dos outros CI). O Rust é o toolchain estável já
+# instalado no runner.
+#   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+#
+# Nesta etapa só a base do Windows existe em Rust: `dp-core` e `dp-platform`. O binário e a
+# janela ainda são os do Linux; quando as etapas seguintes portarem as páginas, os `-p` daqui
+# passam a incluir os crates novos.
+jobs:
+  rust-windows:
+    name: fmt, clippy e testes da base do Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustc --version && cargo --version
+      - name: Formatação
+        run: cargo fmt --check
+      - name: Clippy (avisos são erros)
+        run: cargo clippy --all-targets -p dp-core -p dp-platform -- -D warnings
+      - name: Testes
+        run: cargo test -p dp-core -p dp-platform

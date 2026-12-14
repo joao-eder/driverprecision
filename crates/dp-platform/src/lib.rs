@@ -4,8 +4,16 @@
 //! implementação real só usa `std` + `libc` (sem shell, com timeout); os testes usam uma
 //! implementação falsa com o conteúdo que quiserem, então cada verificação é testável em
 //! qualquer sistema sem depender do estado da máquina.
+//!
+//! [`Fonte`] e [`FonteReal`] são do Linux (espaço em disco pelo `statvfs`). O Windows tem a
+//! própria base em [`windows`]: registro, comandos, arquivos e rede, cada um atrás de uma
+//! trait com uma implementação falsa para os testes. O módulo `windows` compila em qualquer
+//! sistema (as regras puras são testadas em qualquer um); só o I/O de verdade do Windows, como
+//! o registro e o `IsUserAnAdmin`, é compilado exclusivamente no Windows.
 
+#[cfg(target_os = "linux")]
 pub mod linux;
+pub mod windows;
 
 use std::fs;
 use std::io::{self, Read};
@@ -98,19 +106,7 @@ impl Fonte for FonteReal {
     }
 
     fn espaco(&self, caminho: &str) -> io::Result<Espaco> {
-        // SAFETY: statvfs só escreve na estrutura apontada; o caminho é um ponteiro válido para uma
-        // CString terminada em NUL. O campo f_frsize é o tamanho de bloco (f_bsize é legado).
-        let c = std::ffi::CString::new(caminho)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "caminho com NUL"))?;
-        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-        let rc = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Espaco {
-            total: st.f_frsize as u64 * st.f_blocks as u64,
-            livre: st.f_frsize as u64 * st.f_bavail as u64,
-        })
+        espaco_statvfs(caminho)
     }
 
     fn tamanho(&self, diretorio: &str) -> u64 {
@@ -135,6 +131,34 @@ impl Fonte for FonteReal {
     fn home(&self) -> Option<PathBuf> {
         std::env::var_os("HOME").map(PathBuf::from)
     }
+}
+
+/// Espaço de um sistema de arquivos pelo `statvfs` (chamada do Linux).
+#[cfg(target_os = "linux")]
+fn espaco_statvfs(caminho: &str) -> io::Result<Espaco> {
+    // SAFETY: statvfs só escreve na estrutura apontada; o caminho é um ponteiro válido para uma
+    // CString terminada em NUL. O campo f_frsize é o tamanho de bloco (f_bsize é legado).
+    let c = std::ffi::CString::new(caminho)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "caminho com NUL"))?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Espaco {
+        total: st.f_frsize as u64 * st.f_blocks as u64,
+        livre: st.f_frsize as u64 * st.f_bavail as u64,
+    })
+}
+
+/// Fora do Linux a [`FonteReal`] não mede disco: o Windows não a usa (tem a própria base em
+/// [`windows`]), e o erro deixa isso explícito em vez de inventar um número.
+#[cfg(not(target_os = "linux"))]
+fn espaco_statvfs(_caminho: &str) -> io::Result<Espaco> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "espaço em disco: só no Linux",
+    ))
 }
 
 /// Roda um programa sem shell, captura stdout e stderr em paralelo e encerra se passar do timeout.
@@ -200,7 +224,8 @@ pub fn resolver_com_timeout(
     }
 }
 
-#[cfg(test)]
+// Os três testes usam programas do Unix (echo, sleep, sh) e a raiz `/`: só existem lá.
+#[cfg(all(test, unix))]
 mod testes {
     use super::*;
 
