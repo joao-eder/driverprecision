@@ -4,6 +4,11 @@
 //! `otimiza`); no Windows é o CLI do port (`scan`, `auto`, `baixar`, `instalar`). O código de
 //! cada sistema fica no módulo próprio, e só o do alvo atual é compilado.
 
+// No Windows, o build com a janela é um app gráfico, como o `--noconsole` do PyInstaller na
+// v1.6.1: sem console nenhum atrás da janela. O build sem a feature `gui` continua console,
+// porque é o CLI (`scan`, `auto`, `baixar`, `instalar`) e imprime a saída.
+#![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]

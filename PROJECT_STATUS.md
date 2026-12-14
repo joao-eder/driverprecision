@@ -218,7 +218,7 @@ Tudo abaixo foi **executado em 11/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 | Python do Windows intocado | `git diff --stat v1.6.1 -- '*.py' tests` vazio |
 | Teste de integração | `crates/dp-platform/tests/integracao_windows.rs`, com os 10 grupos do Python, `#![cfg(windows)]`, `#[ignore]` e `--test-threads=1`; compila e passa no clippy cruzado |
 | Workflows novos | `integracao-rust.yml` (matriz 2022/2025, um grupo por passo, smoke do `.exe` e artefato dos prints) e `release-windows-rust.yml` (tag `windows-v*`, portão no mesmo commit, `DriverPrecision.exe` + `SHA256SUMS.txt`, notas do CHANGELOG, pré-release) |
-| Recursos do `.exe` | `build.rs` + `winres` (só no Windows): ícone, versão e manifesto `requireAdministrator`, Windows 10/11 e caminhos longos (o DPI por monitor é ligado pelo `winit`) |
+| Recursos do `.exe` | `build.rs` + `winres` (só no Windows): ícone, versão e manifesto `requireAdministrator`, Windows 10/11 e caminhos longos (o DPI por monitor é ligado pelo `winit`); subsistema GUI, sem console (o CLI continua console) |
 
 **Não executado** (não contar como validado):
 

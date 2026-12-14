@@ -110,6 +110,13 @@ jobs:
           $texto = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe))
           $manifesto = [regex]::Match($texto, '(?s)<assembly.*?</assembly>')
           if ($manifesto.Success) { Write-Host $manifesto.Value } else { Write-Host "manifesto: não encontrado no .exe" }
+          # O app é de janela, como o `--noconsole` do PyInstaller: subsistema GUI (2). Console
+          # (3) abriria uma janela preta junto com a interface.
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          $subsistema = [BitConverter]::ToUInt16($bytes, $pe + 0x5c)
+          Write-Host "subsistema do .exe: $subsistema (2 = GUI)"
+          if ($subsistema -ne 2) { throw "o .exe usa o subsistema $subsistema; o app de janela precisa do 2 (GUI)" }
           try {
             $p = Start-Process $exe -PassThru
           } catch {
