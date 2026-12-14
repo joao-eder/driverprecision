@@ -29,6 +29,17 @@ pub trait Sistema: Sync {
         timeout: Duration,
     ) -> Result<Execucao, Erro>;
 
+    /// Roda um programa sem shell com uma pasta de trabalho (o `cwd` do `_run` da instalação).
+    fn rodar_em(
+        &self,
+        programa: &Path,
+        args: &[&str],
+        _pasta: &Path,
+        timeout: Duration,
+    ) -> Result<Execucao, Erro> {
+        self.rodar_com(programa, args, timeout)
+    }
+
     /// Roda um programa sem shell, com o prazo padrão do `_cmd` (120 s).
     fn rodar(&self, programa: &Path, args: &[&str]) -> Result<Execucao, Erro> {
         self.rodar_com(programa, args, Duration::from_secs(120))
@@ -102,6 +113,19 @@ impl Sistema for SistemaReal {
     ) -> Result<Execucao, Erro> {
         use crate::windows::comandos::{Comandos, Opcoes};
         self.comandos.rodar(programa, args, &Opcoes::new(timeout))
+    }
+
+    fn rodar_em(
+        &self,
+        programa: &Path,
+        args: &[&str],
+        pasta: &Path,
+        timeout: Duration,
+    ) -> Result<Execucao, Erro> {
+        use crate::windows::comandos::{Comandos, Opcoes};
+        let mut opcoes = Opcoes::new(timeout);
+        opcoes.pasta = Some(pasta);
+        self.comandos.rodar(programa, args, &opcoes)
     }
 
     fn powershell(&self, script: &str, timeout: Duration) -> Result<String, Erro> {

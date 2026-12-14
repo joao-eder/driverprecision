@@ -620,6 +620,23 @@ impl super::fontes::Acesso for AcessoFalso {
             .unwrap_or_else(|| Err(Erro::novo(format!("não consegui extrair {nome}"))))
     }
 
+    fn postar(&self, url: &str, _corpo: &[u8], _timeout: Duration) -> Result<Vec<u8>, Erro> {
+        self.baixados
+            .lock()
+            .expect("baixados falsos")
+            .push(url.to_string());
+        for (trecho, resposta) in self.respostas.lock().expect("respostas falsas").iter() {
+            if url.contains(trecho) {
+                return resposta.clone();
+            }
+        }
+        Err(Erro::http(404, "Not Found"))
+    }
+
+    fn expandir(&self, _arquivo: &Path, _destino: &Path) -> Result<(), Erro> {
+        Ok(())
+    }
+
     fn powershell(&self, script: &str, _timeout: Duration) -> Result<String, Erro> {
         for (trecho, resposta) in self.scripts.lock().expect("scripts falsos").iter() {
             if script.contains(trecho) {

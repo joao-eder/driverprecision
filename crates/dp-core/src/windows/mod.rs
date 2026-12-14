@@ -12,7 +12,10 @@
 //! [D-26]: https://github.com/joao-eder/driverprecision/blob/main/DECISIONS.md#d-26
 
 pub mod drivers;
+pub mod instalacao;
+pub mod inventario;
 pub mod jogos;
 pub mod otimizacao;
 pub mod registro;
+pub mod relatorio;
 pub mod saude;

@@ -16,6 +16,9 @@ regex = { workspace = true }
 roxmltree = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
+# O ZIP dos componentes de jogos (OpenAL) e o CRC de cada entrada, como o `zipfile` do Python.
+crc32fast = { workspace = true }
+flate2 = { workspace = true }
 
 # Linux: statvfs (espaço em disco) e as leituras de /proc e /sys do módulo `linux`; serde só é
 # usado para ler o JSON do `pro status` e do `fwupdmgr`.
@@ -33,6 +36,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # HTTPS do Windows, com a verificação de certificado do próprio sistema (SChannel): sem gzip,
 # sem cookies, sem leitura de variáveis de ambiente de proxy (o port decide o proxy, como o
