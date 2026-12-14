@@ -899,6 +899,7 @@ dependencies = [
  "dp-core",
  "dp-janela",
  "dp-platform",
+ "roxmltree 0.20.0",
  "serde_json",
  "winres",
 ]
