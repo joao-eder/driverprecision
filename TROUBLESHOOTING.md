@@ -197,6 +197,24 @@ e compare o `headSha` com o commit sendo publicado e com os pais dele.
 
 **[relatado — CHANGELOG 1.6.1]**. Pacote do catálogo da Lenovo que depende de um executável interno sem assinatura Authenticode válida é recusado, com explicação na tela (antes era executado). **Solução:** instalar esse pacote pelo site da Lenovo. A regra é intencional (D-04).
 
+## Windows em Rust: conferir a base sem uma máquina Windows
+
+A base do port (`crates/dp-platform/src/windows/`) compila em qualquer sistema; só o I/O real é `#[cfg(windows)]`. Para conferir o alvo do Windows na máquina do mantenedor, **sem tocar no rustup dele** ([D-21](DECISIONS.md#d-21)):
+
+```
+export PATH=$HOME/.cargo/bin:$PATH
+RUSTUP_HOME=/tmp/opencode/rustup CARGO_TARGET_DIR=/tmp/opencode/target-windows \
+  cargo clippy --all-targets -p dp-core -p dp-platform \
+  --target x86_64-pc-windows-msvc -- -D warnings
+```
+
+- A toolchain e o alvo ficam em `/tmp/opencode/rustup` (instalados com `rustup target add`, usando esse `RUSTUP_HOME`); **`/tmp/opencode` se perde no boot** e precisa ser recriado.
+- `cargo check`/`clippy` não linkam, então não é preciso o link.exe do Visual Studio.
+- `libc`, `serde` e `serde_json` do `dp-platform` são dependências **só do Linux** (o `serde` é usado apenas por `src/linux/`); se voltarem para `[dependencies]`, o Windows acusa dependência não usada. O `windows-sys` e o `ureq` são só do Windows.
+- `ExitStatus::into_raw()` **não existe** no std desta toolchain (1.100.1); para o código de saída sem sinal do `GetExitCodeProcess`, use `status.code() as u32`.
+- O CI `Rust (Windows)` roda o mesmo clippy e os testes de `dp-core`/`dp-platform` em `windows-latest`. Nesta etapa ele não compila a janela nem os binários do Linux.
+- A paridade com o Python é conferida por vetores diferenciais gerados fora do repositório (para não entrarem no CI Python): scripts em `/tmp/opencode/gerar` e um crate temporário que chama o `dp-platform` por `path`. O Python 3.12.3 é a referência; os números da última conferência estão em [PROJECT_STATUS.md](PROJECT_STATUS.md#testes-executados).
+
 ## Testes do Python no Linux
 
 ```bash
