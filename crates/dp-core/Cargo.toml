@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+regex = { workspace = true }
 
 # só para os testes conferirem o JSON que o Resultado produz; o núcleo continua sem ler nem rodar nada
 [dev-dependencies]
