@@ -50,7 +50,7 @@ jobs:
           $global:LASTEXITCODE = 0
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "publicar=$publicar" >> $env:GITHUB_OUTPUT
-          Write-Host "Cargo.toml $v -> release $tag: publicar=$publicar"
+          Write-Host "Cargo.toml $v -> release ${tag}: publicar=$publicar"
 
       - name: "Portão: CI e Integração aprovados neste commit"
         if: steps.v.outputs.publicar == 'sim'
