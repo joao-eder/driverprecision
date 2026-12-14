@@ -1,6 +1,6 @@
 //! Os testes da janela, sem abrir janela: um `egui::Context` comum recebe quadros com eventos de
-//! mouse (`run_ui`), e a janela é desenhada como no programa. Quem roda as threads é um
-//! lançador falso que só anota os pedidos; os testes devolvem o fim de cada etapa quando querem.
+//! mouse (`run_ui`), e a janela é desenhada como no programa. Quem roda as threads é um lançador
+//! falso que só anota os pedidos; os testes devolvem o fim de cada etapa quando querem.
 //!
 //! Cada coisa clicável deixa no quadro o retângulo onde foi desenhada (`retangulos`), então os
 //! testes clicam onde a pessoa clicaria: no meio da linha, longe da caixinha, no botão.
@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use dp_core::{EstadoAjuste, EstadoDoAjuste, Nivel, Relatorio, Resultado};
+use dp_core::{Acao, EstadoAjuste, EstadoDoAjuste, Nivel, Relatorio, Resultado};
 use dp_platform::linux::{
     DadosDrivers, DispositivoDriver, EstadoComponente, EstadoJogos, FirmwareAtualizacao,
     PaginaOtimizacao, RegistroUsuario,
@@ -17,6 +17,9 @@ use dp_platform::linux::{
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Rect};
 
 use super::*;
+use crate::linux::paginas::leitura;
+use crate::linux::pedidos::{Dados, EstadoSessao};
+use crate::linux::PlataformaLinux;
 
 const GPU: &str = "drv:GP108GLM [NVIDIA RTX A400]";
 const REALTEK: &str = "drv:Realtek RTL8125";
@@ -27,7 +30,7 @@ const BIOS: &str = "fw:System Firmware";
 struct Gravador {
     pedidos: Vec<String>,
     fins: VecDeque<Sender<Fim>>,
-    leituras: HashMap<Pagina, Sender<Dados>>,
+    leituras: HashMap<Pagina, Sender<Leitura>>,
 }
 
 type Compartilhado = Arc<Mutex<Gravador>>;
@@ -40,7 +43,7 @@ fn lancar_falso(compartilhado: &Compartilhado) -> Lancador {
             Trabalho::Ler(pagina, tx) => {
                 g.leituras.insert(*pagina, tx.clone());
             }
-            Trabalho::Senha(_, _, tx) | Trabalho::Sessao(_, _, tx) => g.fins.push_back(tx.clone()),
+            Trabalho::Executar(_, tx) => g.fins.push_back(tx.clone()),
         }
         g.pedidos.push(descricao(&trabalho));
     })
@@ -50,12 +53,7 @@ fn lancar_falso(compartilhado: &Compartilhado) -> Lancador {
 fn descricao(trabalho: &Trabalho) -> String {
     match trabalho {
         Trabalho::Ler(pagina, _) => format!("ler: {}", pagina.chave()),
-        Trabalho::Senha(args, _, _) => format!("senha: {}", args.join(" ")),
-        Trabalho::Sessao(ajustes, desfazer, _) => format!(
-            "sessao: {} {}",
-            if *desfazer { "desfazer" } else { "aplicar" },
-            ajustes.iter().map(|a| a.id()).collect::<Vec<_>>().join("+")
-        ),
+        Trabalho::Executar(etapa, _) => etapa.descricao(),
     }
 }
 
@@ -73,8 +71,10 @@ impl Teste {
         ctx.set_pixels_per_point(1.0);
         estilo(&ctx);
         let g: Compartilhado = Arc::new(Mutex::new(Gravador::default()));
-        let (_tx, rx) = mpsc::channel();
-        let j = Janela::novo(&ctx, lancar_falso(&g), rx);
+        let (_tx_log, rx_log) = mpsc::channel();
+        let (_tx_pergunta, rx_pergunta) = mpsc::channel();
+        let plataforma: Arc<dyn Plataforma> = Arc::new(PlataformaLinux);
+        let j = Janela::novo(&ctx, plataforma, lancar_falso(&g), rx_log, rx_pergunta);
         let mut t = Teste {
             ctx,
             j,
@@ -154,6 +154,10 @@ impl Teste {
         marcas
     }
 
+    fn confirmacao(&self) -> &Confirmacao {
+        self.j.confirmacao.as_ref().expect("confirmação")
+    }
+
     /// A página terminou de ser lida.
     fn entregar(&mut self, pagina: Pagina, dados: Dados) {
         let tx = self
@@ -163,7 +167,7 @@ impl Teste {
             .leituras
             .remove(&pagina)
             .unwrap_or_else(|| panic!("a página {} não estava sendo lida", pagina.chave()));
-        tx.send(dados).expect("a janela segue viva");
+        tx.send(leitura(dados)).expect("a janela segue viva");
         self.quadro(Vec::new());
     }
 
@@ -182,6 +186,10 @@ impl Teste {
 
     fn resultado(&self) -> Option<(Tom, String)> {
         self.j.resultado.clone()
+    }
+
+    fn tom_do_resultado(&self) -> Option<Tom> {
+        self.resultado().map(|(tom, _)| tom)
     }
 }
 
@@ -248,7 +256,7 @@ fn otimizacao(registro: RegistroUsuario) -> Dados {
             ajustes,
             informacoes: Relatorio::default(),
         },
-        pedidos::EstadoSessao {
+        EstadoSessao {
             registro,
             erro: None,
         },
@@ -338,7 +346,7 @@ fn clicar_na_linha_marca_e_o_botao_conta() {
     assert_eq!(t.marcas(), [GPU.to_string(), BIOS.to_string()]);
     // "Atualizar firmware" é um botão separado e pede confirmação
     t.clicar("botao:firmware");
-    let c = t.j.confirmacao.clone().expect("confirmação");
+    let c = t.confirmacao();
     assert!(c.texto.contains("System Firmware"));
     assert_eq!(c.etapas.len(), 1);
     assert_eq!(c.etapas[0].descricao(), "senha: firmware");
@@ -461,12 +469,6 @@ fn senha_cancelada_ou_falha_nao_tenta_o_resto() {
     assert!(t.tom_do_resultado().is_some());
 }
 
-impl Teste {
-    fn tom_do_resultado(&self) -> Option<Tom> {
-        self.resultado().map(|(tom, _)| tom)
-    }
-}
-
 #[test]
 fn falha_depois_da_senha_avisa_que_os_primeiros_ficaram_valendo() {
     let mut t = Teste::novo();
@@ -505,14 +507,16 @@ fn desfazer_e_desfazer_tudo_voltam_pelo_helper_e_pelo_registro() {
     // com tudo marcado, "Desfazer" cobre só os que têm reverso
     assert!(t.j.retangulos.contains_key("botao:desfazer"));
     t.clicar("botao:desfazer");
-    let c = t.j.confirmacao.clone().expect("confirmação");
-    assert_eq!(
-        c.etapas.iter().map(Etapa::descricao).collect::<Vec<_>>(),
-        [
-            "senha: desfazer swappiness trim-semanal perfil-desempenho".to_string(),
-            "sessao: desfazer tela_sem_apagar".to_string(),
-        ]
-    );
+    {
+        let c = t.confirmacao();
+        assert_eq!(
+            c.etapas.iter().map(|e| e.descricao()).collect::<Vec<_>>(),
+            [
+                "senha: desfazer swappiness trim-semanal perfil-desempenho".to_string(),
+                "sessao: desfazer tela_sem_apagar".to_string(),
+            ]
+        );
+    }
     t.clicar("botao:cancelar");
     assert!(t.j.confirmacao.is_none());
     // Desfazer tudo: um clique, e o helper diz que não havia nada registrado
@@ -555,7 +559,7 @@ fn so_os_ajustes_aplicados_pelos_do_app_tem_o_botao_desfazer() {
     assert_eq!(t.pedidos().len(), n);
     // aplicar os dois pontuais: uma chamada `lote`, sem etapa de sessão
     t.clicar("botao:primario");
-    let c = t.j.confirmacao.clone().expect("confirmação");
+    let c = t.confirmacao();
     assert_eq!(c.etapas.len(), 1);
     assert_eq!(c.etapas[0].descricao(), "senha: lote trim+apt-limpar");
     assert!(c.texto.contains("não tem desfazer") || c.texto.contains("ações pontuais"));
@@ -597,9 +601,11 @@ fn saude_oferece_reparos_em_botoes_e_nao_tem_desfazer() {
     );
     // cada reparo confirma antes de pedir a senha
     t.clicar("reparo:dns");
-    let c = t.j.confirmacao.clone().expect("confirmação");
-    assert_eq!(c.texto, Acao::LimparDns.confirmacao());
-    assert_eq!(c.etapas[0].descricao(), "senha: dns-limpar");
+    {
+        let c = t.confirmacao();
+        assert_eq!(c.texto, Acao::LimparDns.confirmacao());
+        assert_eq!(c.etapas[0].descricao(), "senha: dns-limpar");
+    }
     t.clicar("botao:continuar");
     assert_eq!(t.ultimo_pedido(), "senha: dns-limpar");
     t.terminar_etapa(Fim::ok(1, 0));
@@ -751,7 +757,7 @@ fn o_log_da_pagina_vai_para_detalhes() {
     // a Otimização com o registro ilegível avisa no log e deixa os da sessão de fora
     t.clicar("menu:otimiza");
     let mut dados = match otimizacao(RegistroUsuario::default()) {
-        Dados::Otimiza(p, _) => (p, pedidos::EstadoSessao::default()),
+        Dados::Otimiza(p, _) => (p, EstadoSessao::default()),
         _ => unreachable!(),
     };
     dados.1.erro = Some("arquivo ilegível".to_string());
@@ -774,7 +780,7 @@ fn o_log_da_pagina_vai_para_detalhes() {
     );
     assert_eq!(t.texto("botao:primario"), "Aplicar 5 ajuste(s)");
     t.clicar("botao:primario");
-    let c = t.j.confirmacao.clone().expect("confirmação");
+    let c = t.confirmacao();
     assert_eq!(c.etapas.len(), 1);
     assert!(c.nota.contains("3 ajuste(s) da sua sessão"), "{}", c.nota);
 }

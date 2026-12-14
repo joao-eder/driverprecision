@@ -1,0 +1,19 @@
+[package]
+name = "dp-janela"
+description = "A janela do DriverPrecision (Linux e Windows): páginas, tabela, tema e estado"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dp-core = { workspace = true }
+dp-platform = { workspace = true }
+eframe = "0.38"
+image = { workspace = true }
+regex = { workspace = true }
+
+[dev-dependencies]
+# o mesmo fornecedor de fontes do sistema que o eframe liga na janela de verdade (teste de glifos)
+egui_system_font_provider = "0.38"

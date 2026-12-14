@@ -13,7 +13,7 @@ use dp_platform::linux::{
 use dp_platform::FonteReal;
 
 #[cfg(feature = "gui")]
-use crate::gui;
+use dp_janela::linux::PlataformaLinux;
 
 const VERSAO: &str = env!("CARGO_PKG_VERSION");
 
@@ -38,7 +38,7 @@ pub fn main() -> ExitCode {
 
 #[cfg(feature = "gui")]
 fn janela() -> ExitCode {
-    match gui::abrir() {
+    match dp_janela::abrir(Box::new(PlataformaLinux)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Não consegui abrir a janela ({e}). Sem display? Use `driverprecision saude` para a linha de comando.");

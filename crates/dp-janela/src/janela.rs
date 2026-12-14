@@ -1,66 +1,21 @@
-//! A janela do DriverPrecision para Linux: Drivers e firmware, Jogos, Otimização e Saúde do PC.
-//!
-//! Mesmo comportamento do app do Windows (`driverprecision_gui.py` e `driverprecision_abas.py`):
-//! abre em Drivers, menu lateral, tabela com cabeçalho e caixinha de seleção (clicar em qualquer
-//! ponto da linha marca ou desmarca e mostra a descrição embaixo), "Marcar todos / Desmarcar
-//! todos", mensagem de estado em cima, botões de ação fixos na base e "Detalhes" numa janela à
-//! parte. O que está pendente já vem marcado; na Otimização, vêm marcados os recomendados.
-//!
-//! A leitura é sempre livre e roda em threads; a janela só recebe os dados por canais. O que muda
-//! o sistema tem dois caminhos:
-//!
-//! - **com senha**: o binário privilegiado (`driverprecision-priv`), chamado por `pkexec`. A janela
-//!   nunca inventa comando: cada pedido vira um dos verbetes da lista fechada do helper. Vários
-//!   ajustes marcados vão numa chamada só (verbete `lote`), para o polkit pedir a senha uma vez. A
-//!   saída do helper aparece linha a linha na janela "Detalhes".
-//! - **sem senha**: os ajustes que são preferências da própria sessão do usuário
-//!   ([`dp_platform::linux::aplicar_usuario`]), com o valor original guardado antes de gravar.
-//!
-//! Nada roda antes de a pessoa ler o que será feito e clicar em "Continuar". A etapa com senha vem
-//! primeiro: se a senha é cancelada, nada mais é tentado.
-//!
-//! Este arquivo guarda o estado da janela e o desenho. Os pedidos (o que cada botão faz) estão em
-//! [`pedidos`] e são funções puras; as threads em [`threads`]; o que é pintado à mão em
-//! [`tabela`].
-
-mod pedidos;
-mod tabela;
-mod threads;
+//! A janela inteira: estado, desenho e o diálogo de confirmação.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 
-use std::sync::mpsc::{self, Receiver};
-
-use dp_core::{resumo_ajustes, Acao, EstadoAjuste, Nivel, Relatorio, Resultado, Risco};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Margin, Pos2, Rect, RichText,
     Sense, Stroke, Ui, Vec2,
 };
 
-use pedidos::{
-    chave_driver, chave_firmware, chave_jogo, contagem, pedido, pre_marcados, Confirmacao, Dados,
-    Etapa, Pedido,
+use super::log::{Etapa, Fim, LinhaLog, Pergunta, Perguntador};
+use super::tabela::{self, botao, botao_azul, botao_de_texto, botao_largura};
+use super::{
+    Confirmacao, Contagem, InfoPagina, Leitura, LinhaTela, Pagina, Pedido, Plataforma, Tom,
+    APAGADO, AZUL, AZUL_ESCURO, BORDA, CARTAO, CARTAO_2, FUNDO, LARANJA, LATERAL, SUAVE, TEXTO,
+    VERDE,
 };
-use tabela::{botao, botao_azul, botao_de_texto, botao_largura, rotulo_fixo, Celula, Grade};
-use threads::{lancar_real, Fim, Lancador, LinhaLog, Trabalho};
-
-// ---------------------------------------------------------------- paleta (do tema do Windows)
-const FUNDO: Color32 = Color32::from_rgb(0x0f, 0x11, 0x17); // janela
-const LATERAL: Color32 = Color32::from_rgb(0x15, 0x18, 0x21); // menu lateral
-const CARTAO: Color32 = Color32::from_rgb(0x1b, 0x1f, 0x2a); // listas e caixas
-const CARTAO_2: Color32 = Color32::from_rgb(0x23, 0x28, 0x38); // cabeçalho de tabela / hover
-const BORDA: Color32 = Color32::from_rgb(0x2a, 0x30, 0x42);
-const TEXTO: Color32 = Color32::from_rgb(0xe9, 0xec, 0xf2);
-const SUAVE: Color32 = Color32::from_rgb(0x98, 0xa2, 0xb3);
-const APAGADO: Color32 = Color32::from_rgb(0x5d, 0x66, 0x78);
-const AZUL: Color32 = Color32::from_rgb(0x4c, 0x8d, 0xff);
-const AZUL_ESCURO: Color32 = Color32::from_rgb(0x1d, 0x35, 0x66);
-const VERDE: Color32 = Color32::from_rgb(0x3e, 0xcf, 0x8e);
-const LARANJA: Color32 = Color32::from_rgb(0xf5, 0xa5, 0x24);
-const VERMELHO: Color32 = Color32::from_rgb(0xff, 0x5c, 0x6c);
-
-/// Caminho do binário privilegiado (instalado pelo .deb; a política de polkit trata dele).
-const PRIV: &str = "/usr/bin/driverprecision-priv";
 
 /// Quantas linhas a janela "Detalhes" guarda (as mais velhas saem primeiro).
 const LOG_MAXIMO: usize = 3000;
@@ -73,555 +28,48 @@ const ALTURA_STATUS: f32 = 26.0;
 const ALTURA_DESCRICAO: f32 = 64.0;
 const ALTURA_CABECALHO: f32 = 26.0;
 const ALTURA_LINHA: f32 = 30.0;
-const ALTURA_REPAROS: f32 = 66.0;
+const REPAROS_POR_LINHA: usize = 4;
 
 /// Logo do app (a mesma do Windows), embutida no binário.
-const LOGO_PNG: &[u8] = include_bytes!("../../../../assets/logo_88.png");
+const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo_88.png");
 
-/// As páginas, na ordem do menu (o Windows abre em Drivers; aqui também).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Pagina {
-    Drivers,
-    Jogos,
-    Otimiza,
-    Saude,
+/// O que a janela pede a quem roda os trabalhos. O programa real abre uma thread para cada; os
+/// testes só anotam o pedido e devolvem o fim que quiserem.
+pub(crate) enum Trabalho {
+    /// Ler a página (sem senha).
+    Ler(Pagina, Sender<Leitura>),
+    /// Rodar uma etapa confirmada.
+    Executar(Box<dyn Etapa>, Sender<Fim>),
 }
 
-const ORDEM: [Pagina; 4] = [
-    Pagina::Drivers,
-    Pagina::Jogos,
-    Pagina::Otimiza,
-    Pagina::Saude,
-];
+/// Quem roda os trabalhos. O programa real abre threads; os testes só anotam os pedidos.
+pub(crate) type Lancador = Box<dyn FnMut(Trabalho) + Send>;
 
-impl Pagina {
-    fn indice(self) -> usize {
-        ORDEM.iter().position(|p| *p == self).unwrap_or(0)
-    }
-
-    /// Chave estável (identificadores dos retângulos e da rolagem).
-    fn chave(self) -> &'static str {
-        match self {
-            Pagina::Drivers => "drivers",
-            Pagina::Jogos => "jogos",
-            Pagina::Otimiza => "otimiza",
-            Pagina::Saude => "saude",
-        }
-    }
-
-    /// O nome no menu lateral e a descrição pequena embaixo dele.
-    fn menu(self) -> (&'static str, &'static str) {
-        match self {
-            Pagina::Drivers => ("Drivers e firmware", "Drivers do Ubuntu e LVFS"),
-            Pagina::Jogos => ("Jogos", "Vulkan, GameMode e mais"),
-            Pagina::Otimiza => ("Otimização", "Energia, SSD e limpeza"),
-            Pagina::Saude => ("Saúde do PC", "Segurança e reparos"),
-        }
-    }
-
-    fn titulo(self) -> &'static str {
-        match self {
-            Pagina::Drivers => "Drivers e firmware",
-            Pagina::Jogos => "Pronto para jogar?",
-            Pagina::Otimiza => "Otimização avançada",
-            Pagina::Saude => "Saúde do PC",
-        }
-    }
-
-    fn sub(self) -> &'static str {
-        match self {
-            Pagina::Drivers => "Drivers recomendados pelo Ubuntu para o seu computador e atualizações de firmware (BIOS, SSD). O que está pendente já vem marcado; instalar pede a sua senha.",
-            Pagina::Jogos => "Verifica os componentes que os jogos precisam para abrir — independe da placa de vídeo. Sem eles aparecem erros como \"MSVCP140.dll não encontrado\" ou o jogo simplesmente fecha.",
-            Pagina::Otimiza => "Ajustes medidos na sua máquina. Os recomendados que ainda não estão ativos já vêm marcados. Os do sistema pedem a sua senha; os da sua sessão, não. Tudo pode ser desfeito.",
-            Pagina::Saude => "Segurança, integridade do sistema, memória e rede numa olhada só. A verificação só lê; nada é alterado até você clicar num reparo.",
-        }
-    }
-
-    fn carregando(self) -> &'static str {
-        match self {
-            Pagina::Drivers => "Consultando o ubuntu-drivers e o LVFS (pode levar até 1 minuto)…",
-            Pagina::Jogos => "Conferindo os componentes de jogos…",
-            Pagina::Otimiza => "Medindo os ajustes na sua máquina…",
-            Pagina::Saude => {
-                "Verificando segurança, disco, memória e rede (pode levar até 1 minuto)…"
-            }
-        }
-    }
-
-    /// O que a descrição diz quando nenhuma linha está selecionada.
-    fn dica(self) -> &'static str {
-        match self {
-            Pagina::Drivers => "Clique numa linha para marcar ou desmarcar e ver o detalhe. O que está pendente já vem marcado; \"Instalar\" e \"Atualizar firmware\" pedem a sua senha.",
-            Pagina::Jogos => "Clique numa linha para marcar ou desmarcar e ver o que o componente faz. O que falta (e é essencial) já vem marcado.",
-            Pagina::Otimiza => "Clique num ajuste para marcar ou desmarcar e ver o que ele faz. Antes de aplicar, o app mostra a lista e pede a senha só para os do sistema.",
-            Pagina::Saude => "Clique num item para ver a dica. Passe o mouse num reparo para ver o que ele faz.",
-        }
-    }
-
-    /// Se a página tem caixinhas de seleção (Saúde só informa e oferece reparos).
-    fn tem_caixinha(self) -> bool {
-        self != Pagina::Saude
-    }
-}
-
-/// As colunas de cada tabela.
-const GRADE_DRIVERS: Grade = Grade {
-    cabecalhos: &["", "Peça", "Versão atual", "Nova versão", "Driver de"],
-    pesos: &[0.0, 34.0, 18.0, 20.0, 18.0],
-};
-const GRADE_JOGOS: Grade = Grade {
-    cabecalhos: &["", "Componente", "Situação", "Detalhe"],
-    pesos: &[0.0, 44.0, 18.0, 30.0],
-};
-const GRADE_OTIMIZA: Grade = Grade {
-    cabecalhos: &["", "Ajuste", "Risco", "Estado atual"],
-    pesos: &[0.0, 46.0, 10.0, 36.0],
-};
-const GRADE_SAUDE: Grade = Grade {
-    cabecalhos: &["Item", "Situação", "Detalhe"],
-    pesos: &[40.0, 17.0, 35.0],
-};
-
-/// As colunas da tabela de uma página, antes de ela ser lida.
-fn grade_da(pagina: Pagina) -> &'static Grade {
-    match pagina {
-        Pagina::Drivers => &GRADE_DRIVERS,
-        Pagina::Jogos => &GRADE_JOGOS,
-        Pagina::Otimiza => &GRADE_OTIMIZA,
-        Pagina::Saude => &GRADE_SAUDE,
-    }
-}
-
-/// Os reparos da Saúde, na grade fixa abaixo da tabela (na ordem do Windows).
-const REPAROS: [Acao; 3] = [
-    Acao::LimparDns,
-    Acao::DestravarImpressao,
-    Acao::LimparTemporarios,
-];
-
-/// Rótulo e cor da coluna "Situação" da Saúde (os mesmos do Windows).
-fn situacao(nivel: Nivel) -> (&'static str, Color32) {
-    match nivel {
-        Nivel::Ok => ("✔ OK", TEXTO),
-        Nivel::Aviso => ("⚠ Atenção", LARANJA),
-        Nivel::Atencao => ("✖ Problema", VERMELHO),
-        Nivel::Info => ("ℹ Informação", SUAVE),
-        Nivel::Inaplicavel => ("– Não se aplica", APAGADO),
-    }
-}
-
-/// Ordem de gravidade na tabela da Saúde (a do Windows: problema primeiro).
-fn peso(nivel: Nivel) -> u8 {
-    match nivel {
-        Nivel::Atencao => 0,
-        Nivel::Aviso => 1,
-        Nivel::Info => 2,
-        Nivel::Ok => 3,
-        Nivel::Inaplicavel => 4,
-    }
-}
-
-/// Uma linha da tabela da Saúde: título de categoria ou item.
-enum LinhaDoRelatorio {
-    Categoria(String),
-    Item(String),
-}
-
-/// A tabela da Saúde como no Windows: grupos ordenados pelo pior status, itens pela gravidade.
-fn linhas_do_relatorio(r: &Relatorio) -> Vec<LinhaDoRelatorio> {
-    let mut pior: HashMap<&str, u8> = HashMap::new();
-    for res in &r.resultados {
-        let e = pior.entry(res.categoria.as_str()).or_insert(9);
-        *e = (*e).min(peso(res.nivel));
-    }
-    let mut ordem: Vec<(&str, u8)> = pior.into_iter().collect();
-    ordem.sort_by_key(|(categoria, p)| {
-        (
-            *p,
-            r.resultados
-                .iter()
-                .position(|res| res.categoria == *categoria)
-                .unwrap_or(0),
-        )
-    });
-    let mut saida = Vec::new();
-    for (categoria, _) in &ordem {
-        saida.push(LinhaDoRelatorio::Categoria((*categoria).to_string()));
-        let mut itens: Vec<&Resultado> = r
-            .resultados
-            .iter()
-            .filter(|res| res.categoria == *categoria)
-            .collect();
-        itens.sort_by_key(|res| peso(res.nivel));
-        for res in itens {
-            saida.push(LinhaDoRelatorio::Item(res.id.clone()));
-        }
-    }
-    saida
-}
-
-/// A mensagem de estado da Saúde (os mesmos textos do Windows) e a cor.
-fn msg_saude(r: &Relatorio) -> (String, Color32) {
-    let problemas = r.contar(Nivel::Atencao);
-    let avisos = r.contar(Nivel::Aviso);
-    if problemas > 0 || avisos > 0 {
-        let mut partes = Vec::new();
-        if problemas > 0 {
-            partes.push(format!("{problemas} problema(s)"));
-        }
-        if avisos > 0 {
-            partes.push(format!("{avisos} ponto(s) de atenção"));
-        }
-        (
-            format!(
-                "{}. Clique em cada um para ver o que fazer.",
-                partes.join(" e ")
-            ),
-            if problemas > 0 { VERMELHO } else { LARANJA },
-        )
-    } else {
-        ("✔ Tudo em ordem neste PC.".to_string(), VERDE)
-    }
-}
-
-/// As linhas de um relatório (as mesmas da linha de comando) para a janela "Detalhes".
-fn log_do_relatorio(r: &Relatorio) -> Vec<LinhaLog> {
-    let mut saida = Vec::new();
-    for res in &r.resultados {
-        saida.push(LinhaLog::texto(format!(
-            "[{:>2}] {}",
-            res.nivel.simbolo(),
-            res.nome
-        )));
-        saida.push(LinhaLog::texto(format!("       {}", res.detalhe)));
-        if !res.dica.is_empty() {
-            saida.push(LinhaLog::texto(format!("      → {}", res.dica)));
-        }
-    }
-    saida
-}
-
-/// O que a janela "Detalhes" mostra quando a página é lida.
-fn log_da_pagina(dados: &Dados) -> VecDeque<LinhaLog> {
-    let linhas: Vec<LinhaLog> = match dados {
-        Dados::Saude(r) => log_do_relatorio(r),
-        Dados::Drivers(d) => d.resumo().lines().map(LinhaLog::texto).collect(),
-        Dados::Jogos(j) => j
-            .componentes
-            .iter()
-            .map(|c| {
-                LinhaLog::texto(format!(
-                    "{}: {} (pacote {})\n       {}",
-                    c.nome,
-                    if c.instalado {
-                        "instalado"
-                    } else if c.essencial {
-                        "falta"
-                    } else {
-                        "não instalado (opcional)"
-                    },
-                    c.pacote,
-                    c.desc
-                ))
-            })
-            .collect(),
-        Dados::Otimiza(p, s) => {
-            let mut saida = vec![LinhaLog::texto(resumo_ajustes(&p.ajustes))];
-            for i in &p.ajustes {
-                saida.push(LinhaLog::texto(format!(
-                    "{}  {} — {}",
-                    i.estado.rotulo(),
-                    i.ajuste.nome(),
-                    i.atual
-                )));
-            }
-            if let Some(erro) = &s.erro {
-                saida.push(LinhaLog::erro(format!(
-                    "registro dos ajustes da sessão: {erro}"
-                )));
-            }
-            saida.extend(log_do_relatorio(&p.informacoes));
-            saida
-        }
-    };
-    linhas.into_iter().collect()
-}
-
-/// Cor do estado de um ajuste na coluna "Estado atual".
-fn cor_do_estado(estado: EstadoAjuste) -> Color32 {
-    match estado {
-        EstadoAjuste::Ativo => VERDE,
-        EstadoAjuste::Padrao => TEXTO,
-        EstadoAjuste::Parcial => LARANJA,
-        EstadoAjuste::Inaplicavel => APAGADO,
-    }
-}
-
-// ---------------------------------------------------------------- o que a tabela mostra
-
-/// Uma linha da tabela como ela é desenhada (já com os textos prontos).
-enum LinhaTela {
-    Categoria(String),
-    Item {
-        chave: String,
-        celulas: Vec<Celula>,
-        /// Se a linha tem caixinha.
-        caixinha: bool,
-        /// O que a descrição mostra quando a linha está selecionada.
-        descricao: String,
-    },
-}
-
-struct Tela {
-    grade: &'static Grade,
-    linhas: Vec<LinhaTela>,
-}
-
-fn item(chave: String, caixinha: bool, celulas: Vec<Celula>, descricao: String) -> LinhaTela {
-    LinhaTela::Item {
-        chave,
-        celulas,
-        caixinha,
-        descricao,
-    }
-}
-
-fn linhas_drivers(d: &dp_platform::linux::DadosDrivers) -> Vec<LinhaTela> {
-    let mut linhas: Vec<LinhaTela> = Vec::new();
-    for fw in &d.firmware {
-        let atual = fw.atual.as_deref().unwrap_or("versão não informada");
-        let nova = fw.nova.as_deref().unwrap_or("versão não informada");
-        linhas.push(item(
-            chave_firmware(&fw.dispositivo),
-            true,
-            vec![
-                Celula::vazia(),
-                Celula::nova(&fw.dispositivo, TEXTO),
-                Celula::nova(atual, SUAVE),
-                Celula::nova(nova, VERDE),
-                Celula::nova("LVFS (fwupd)", SUAVE),
-            ],
-            format!(
-                "Firmware de {}: {} atualização(ões) disponíveis, de {} para {}. Instaladas pelo \
-                 fwupd (LVFS), o serviço de firmware do próprio Linux. A da BIOS, se entrar na \
-                 lista, só termina depois de reiniciar.",
-                fw.dispositivo, fw.quantidade, atual, nova
-            ),
-        ));
-    }
-    for dd in &d.dispositivos {
-        if dd.instalado {
-            let versao = dd.versao.as_deref().unwrap_or("versão não informada");
-            linhas.push(item(
-                chave_driver(&dd.modelo),
-                false,
-                vec![
-                    Celula::vazia(),
-                    Celula::nova(&dd.modelo, TEXTO),
-                    Celula::nova(versao, SUAVE),
-                    Celula::nova("— em dia", VERDE),
-                    Celula::nova("Ubuntu", SUAVE),
-                ],
-                format!(
-                    "O driver {} já está instalado ({versao}). Nada a fazer.",
-                    dd.pacote
-                ),
-            ));
-        } else {
-            linhas.push(item(
-                chave_driver(&dd.modelo),
-                true,
-                vec![
-                    Celula::vazia(),
-                    Celula::nova(&dd.modelo, TEXTO),
-                    Celula::nova("nenhum", LARANJA),
-                    Celula::nova(&dd.pacote, VERDE),
-                    Celula::nova("Ubuntu", SUAVE),
-                ],
-                format!(
-                    "Driver proprietário recomendado pelo Ubuntu para esta peça: {}. A tela pode \
-                     piscar e a internet pode cair por alguns segundos durante a instalação; não \
-                     desligue o computador.",
-                    dd.pacote
-                ),
-            ));
-        }
-    }
-    if linhas.is_empty() {
-        linhas.push(item(
-            "nada".to_string(),
-            false,
-            vec![
-                Celula::vazia(),
-                Celula::nova("Nenhum driver ou firmware pendente", SUAVE),
-                Celula::vazia(),
-                Celula::vazia(),
-                Celula::vazia(),
-            ],
-            "✔ Os drivers deste computador estão em dia e não há atualização de firmware no LVFS. \
-             Rode \"Verificar de novo\" quando quiser conferir."
-                .to_string(),
-        ));
-    }
-    linhas
-}
-
-fn linhas_jogos(j: &dp_platform::linux::EstadoJogos) -> Vec<LinhaTela> {
-    j.componentes
-        .iter()
-        .map(|c| {
-            let nome = if c.essencial {
-                c.nome.to_string()
-            } else {
-                format!("{}  (opcional)", c.nome)
-            };
-            let (situacao, cor, detalhe) = if c.instalado {
-                ("✔ Instalado", TEXTO, String::new())
-            } else if c.essencial {
-                ("✖ Falta", VERMELHO, format!("pacote {}", c.pacote))
-            } else {
-                ("☐ Falta", LARANJA, format!("pacote {}", c.pacote))
-            };
-            item(
-                chave_jogo(c.nome),
-                !c.instalado,
-                vec![
-                    Celula::vazia(),
-                    Celula::nova(nome, if c.instalado { TEXTO } else { Color32::WHITE }),
-                    Celula::nova(situacao, cor),
-                    Celula::nova(detalhe, SUAVE),
-                ],
-                c.desc.to_string(),
-            )
-        })
-        .collect()
-}
-
-fn linhas_otimiza(p: &dp_platform::linux::PaginaOtimizacao) -> Vec<LinhaTela> {
-    let mut linhas: Vec<LinhaTela> = Vec::new();
-    let mut categoria = "";
-    for i in &p.ajustes {
-        if i.ajuste.categoria() != categoria {
-            categoria = i.ajuste.categoria();
-            linhas.push(LinhaTela::Categoria(categoria.to_string()));
-        }
-        let cor = cor_do_estado(i.estado);
-        linhas.push(item(
-            i.ajuste.id().to_string(),
-            i.estado.marcavel(),
-            vec![
-                Celula::vazia(),
-                Celula::nova(
-                    i.ajuste.nome(),
-                    if i.estado.marcavel() { TEXTO } else { APAGADO },
-                ),
-                Celula::nova(
-                    i.ajuste.risco().rotulo(),
-                    if i.ajuste.risco() == Risco::Alto {
-                        VERMELHO
-                    } else {
-                        TEXTO
-                    },
-                ),
-                Celula::nova(format!("{}  ·  {}", i.estado.rotulo(), i.atual), cor),
-            ],
-            format!(
-                "{} — risco {}. {}",
-                i.ajuste.nome(),
-                i.ajuste.risco().rotulo(),
-                i.ajuste.desc()
-            ),
-        ));
-    }
-    linhas
-}
-
-fn linhas_saude(r: &Relatorio) -> Vec<LinhaTela> {
-    let mut linhas: Vec<LinhaTela> = Vec::new();
-    for linha in linhas_do_relatorio(r) {
-        match linha {
-            LinhaDoRelatorio::Categoria(nome) => linhas.push(LinhaTela::Categoria(nome)),
-            LinhaDoRelatorio::Item(id) => {
-                let Some(res) = r.primeiro(&id) else {
-                    continue;
-                };
-                let (rotulo, cor) = situacao(res.nivel);
-                let mut descricao = format!("{}: {}", res.nome, res.detalhe);
-                if !res.dica.is_empty() {
-                    descricao.push_str(&format!(". {}", res.dica));
+/// O lançador do programa real: uma thread por trabalho, e um pedido de redesenho no fim (a janela
+/// só redesenha por evento; sem isto ela só veria o fim no próximo movimento do mouse).
+fn lancar_real(
+    ctx: egui::Context,
+    log: Sender<LinhaLog>,
+    perguntador: Perguntador,
+    plataforma: Arc<dyn Plataforma>,
+) -> Lancador {
+    Box::new(move |trabalho: Trabalho| {
+        let ctx = ctx.clone();
+        let log = log.clone();
+        let perguntador = perguntador.clone();
+        let plataforma = Arc::clone(&plataforma);
+        std::thread::spawn(move || {
+            match trabalho {
+                Trabalho::Ler(pagina, tx) => {
+                    let _ = tx.send(plataforma.ler(pagina, &log));
                 }
-                if let Some(acao) = res.acao {
-                    if REPAROS.contains(&acao) {
-                        descricao.push_str(&format!(
-                            " → Reparo sugerido: \"{}\" (botão em Reparos, abaixo).",
-                            acao.rotulo()
-                        ));
-                    } else {
-                        descricao.push_str(&format!(
-                            " → Ajuste disponível na tela Otimização: \"{}\".",
-                            acao.rotulo()
-                        ));
-                    }
+                Trabalho::Executar(etapa, tx) => {
+                    let _ = tx.send(etapa.executar(&log, &perguntador));
                 }
-                descricao.push('.');
-                linhas.push(item(
-                    id,
-                    false,
-                    vec![
-                        Celula::nova(&res.nome, TEXTO),
-                        Celula::nova(rotulo, cor),
-                        Celula::nova(
-                            &res.detalhe,
-                            if res.nivel == Nivel::Ok { SUAVE } else { TEXTO },
-                        ),
-                    ],
-                    descricao,
-                ));
             }
-        }
-    }
-    linhas
-}
-
-fn tela(dados: &Dados) -> Tela {
-    match dados {
-        Dados::Drivers(d) => Tela {
-            grade: &GRADE_DRIVERS,
-            linhas: linhas_drivers(d),
-        },
-        Dados::Jogos(j) => Tela {
-            grade: &GRADE_JOGOS,
-            linhas: linhas_jogos(j),
-        },
-        Dados::Otimiza(p, _) => Tela {
-            grade: &GRADE_OTIMIZA,
-            linhas: linhas_otimiza(p),
-        },
-        Dados::Saude(r) => Tela {
-            grade: &GRADE_SAUDE,
-            linhas: linhas_saude(r),
-        },
-    }
-}
-
-// ---------------------------------------------------------------- o estado da janela
-
-/// O tom da mensagem de estado.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Tom {
-    Ok,
-    Aviso,
-    Info,
-}
-
-impl Tom {
-    fn cor(self) -> Color32 {
-        match self {
-            Tom::Ok => VERDE,
-            Tom::Aviso => LARANJA,
-            Tom::Info => AZUL,
-        }
-    }
+            ctx.request_repaint();
+        });
+    })
 }
 
 /// Um pedido em andamento (as etapas rodam uma de cada vez).
@@ -632,7 +80,7 @@ struct Andamento {
     nota: String,
     feitos: usize,
     ignorados: usize,
-    pendentes: VecDeque<Etapa>,
+    pendentes: VecDeque<Box<dyn Etapa>>,
     rx: Option<Receiver<Fim>>,
 }
 
@@ -655,20 +103,24 @@ impl Andamento {
 }
 
 /// A janela inteira.
-pub(crate) struct Janela {
+struct Janela {
+    plataforma: Arc<dyn Plataforma>,
     logo: egui::TextureHandle,
     lancar: Lancador,
     atual: Pagina,
     /// Os dados de cada página e o canal da leitura em andamento (índice = [`Pagina::indice`]).
-    dados: [Option<Dados>; 4],
-    rx: [Option<Receiver<Dados>>; 4],
-    marcados: [HashSet<String>; 4],
+    dados: [Option<Leitura>; 5],
+    rx: [Option<Receiver<Leitura>>; 5],
+    marcados: [HashSet<String>; 5],
     selecionado: Option<String>,
     detalhes: bool,
     log: VecDeque<LinhaLog>,
     rx_log: Receiver<LinhaLog>,
     /// O pedido esperando a pessoa confirmar; fechar o diálogo é cancelar.
     confirmacao: Option<Confirmacao>,
+    /// A pergunta que uma etapa fez e está esperando a resposta.
+    pergunta: Option<Pergunta>,
+    rx_pergunta: Receiver<Pergunta>,
     andamento: Option<Andamento>,
     resultado: Option<(Tom, String)>,
     /// Onde cada coisa clicável foi desenhada neste quadro (os testes clicam por aqui).
@@ -703,7 +155,8 @@ fn textura_logo(ctx: &egui::Context) -> egui::TextureHandle {
     )
 }
 
-pub(crate) fn abrir() -> eframe::Result<()> {
+/// Abre a janela com a plataforma dada (Linux ou Windows).
+pub fn abrir(plataforma: Box<dyn Plataforma>) -> eframe::Result<()> {
     let logo = image::load_from_memory(LOGO_PNG)
         .expect("logo embutida é um PNG válido")
         .to_rgba8();
@@ -720,25 +173,51 @@ pub(crate) fn abrir() -> eframe::Result<()> {
             .with_icon(std::sync::Arc::new(icone)),
         ..Default::default()
     };
+    let plataforma: Arc<dyn Plataforma> = Arc::from(plataforma);
     eframe::run_native(
         "DriverPrecision — Seu PC em dia",
         opcoes,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             estilo(&cc.egui_ctx);
             let (tx_log, rx_log) = mpsc::channel();
-            let lancar = lancar_real(cc.egui_ctx.clone(), tx_log);
-            Ok(Box::new(Janela::novo(&cc.egui_ctx, lancar, rx_log)))
+            let (tx_pergunta, rx_pergunta) = mpsc::channel();
+            let perguntador = Perguntador::novo(tx_pergunta);
+            let lancar = lancar_real(
+                cc.egui_ctx.clone(),
+                tx_log,
+                perguntador,
+                Arc::clone(&plataforma),
+            );
+            Ok(Box::new(Janela::novo(
+                &cc.egui_ctx,
+                plataforma,
+                lancar,
+                rx_log,
+                rx_pergunta,
+            )))
         }),
     )
 }
 
 impl Janela {
-    /// A janela recém-criada, já lendo a página inicial (Drivers).
-    fn novo(ctx: &egui::Context, lancar: Lancador, rx_log: Receiver<LinhaLog>) -> Self {
+    /// A janela recém-criada, já lendo a página inicial.
+    fn novo(
+        ctx: &egui::Context,
+        plataforma: Arc<dyn Plataforma>,
+        lancar: Lancador,
+        rx_log: Receiver<LinhaLog>,
+        rx_pergunta: Receiver<Pergunta>,
+    ) -> Self {
+        let atual = plataforma
+            .paginas()
+            .first()
+            .copied()
+            .unwrap_or(Pagina::Drivers);
         let mut j = Janela {
+            plataforma,
             logo: textura_logo(ctx),
             lancar,
-            atual: Pagina::Drivers,
+            atual,
             dados: std::array::from_fn(|_| None),
             rx: std::array::from_fn(|_| None),
             marcados: std::array::from_fn(|_| HashSet::new()),
@@ -747,18 +226,24 @@ impl Janela {
             log: VecDeque::new(),
             rx_log,
             confirmacao: None,
+            pergunta: None,
+            rx_pergunta,
             andamento: None,
             resultado: None,
             retangulos: HashMap::new(),
             textos: HashMap::new(),
         };
-        j.ler_pagina(Pagina::Drivers);
+        j.ler_pagina(atual);
         j
+    }
+
+    fn info(&self) -> InfoPagina {
+        self.plataforma.info(self.atual)
     }
 
     /// Se algum botão de ação pode ser usado (nada em andamento, nenhum diálogo aberto).
     fn livre(&self) -> bool {
-        self.andamento.is_none() && self.confirmacao.is_none()
+        self.andamento.is_none() && self.confirmacao.is_none() && self.pergunta.is_none()
     }
 
     /// Dispara a leitura da página. A tabela antiga continua visível até a nova chegar.
@@ -776,11 +261,11 @@ impl Janela {
     }
 
     /// A página foi lida: guarda os dados, marca o que está pendente e troca o log.
-    fn guardar(&mut self, pagina: Pagina, dados: Dados) {
+    fn guardar(&mut self, pagina: Pagina, dados: Leitura) {
         let i = pagina.indice();
-        self.marcados[i] = pre_marcados(&dados);
+        self.marcados[i] = dados.pre_marcados.clone();
         if self.atual == pagina {
-            self.log = log_da_pagina(&dados);
+            self.log = dados.log.clone();
             self.selecionado = None;
         }
         self.dados[i] = Some(dados);
@@ -795,7 +280,7 @@ impl Janela {
         self.selecionado = None;
         self.log = self.dados[pagina.indice()]
             .as_ref()
-            .map(log_da_pagina)
+            .map(|d| d.log.clone())
             .unwrap_or_default();
         // uma página lida antes continua valendo; a que nunca foi lida (ou cuja leitura falhou)
         // é lida agora
@@ -822,7 +307,8 @@ impl Janela {
         let chaves: Vec<String> = match ids.is_empty() {
             false => ids.to_vec(),
             true => match self.dados[self.atual.indice()].as_ref() {
-                Some(dados) => tela(dados)
+                Some(dados) => dados
+                    .tela
                     .linhas
                     .iter()
                     .filter_map(|l| match l {
@@ -847,29 +333,33 @@ impl Janela {
         if !self.livre() {
             return;
         }
-        match pedido_feito {
-            Pedido::Verificar => {
-                self.resultado = None;
-                self.ler_pagina(self.atual);
-            }
-            pedido_feito => {
-                let Some(dados) = self.dados[self.atual.indice()].as_ref() else {
-                    return;
-                };
-                let marcas = self.marcados[self.atual.indice()].clone();
-                match pedido(&pedido_feito, dados, &marcas) {
-                    Ok(c) => self.confirmacao = Some(c),
-                    Err(msg) => self.resultado = Some((Tom::Info, msg)),
-                }
-            }
+        if pedido_feito == Pedido::Verificar {
+            self.resultado = None;
+            self.ler_pagina(self.atual);
+            return;
+        }
+        let Some(dados) = self.dados[self.atual.indice()].as_ref() else {
+            return;
+        };
+        if let Pedido::Extra(id) = pedido_feito {
+            self.resultado = self
+                .plataforma
+                .extra(self.atual, id, dados)
+                .map(|msg| (Tom::Info, msg));
+            return;
+        }
+        let marcas = self.marcados[self.atual.indice()].clone();
+        match self
+            .plataforma
+            .pedido(self.atual, pedido_feito, dados, &marcas)
+        {
+            Ok(c) => self.confirmacao = Some(c),
+            Err(msg) => self.resultado = Some((Tom::Info, msg)),
         }
     }
 
     /// "Continuar" foi clicado: as etapas rodam uma de cada vez, na ordem.
-    fn comecar(&mut self) {
-        let Some(c) = self.confirmacao.take() else {
-            return;
-        };
+    fn comecar(&mut self, c: Confirmacao) {
         self.resultado = None;
         self.log
             .push_back(LinhaLog::texto(format!("══ {}", c.titulo)));
@@ -901,11 +391,7 @@ impl Janela {
         if let Some(a) = self.andamento.as_mut() {
             a.rx = Some(rx);
         }
-        let trabalho = match etapa {
-            Etapa::Senha(args, itens) => Trabalho::Senha(args, itens, tx),
-            Etapa::Sessao(ajustes, desfazer) => Trabalho::Sessao(ajustes, desfazer, tx),
-        };
-        (self.lancar)(trabalho);
+        (self.lancar)(Trabalho::Executar(etapa, tx));
     }
 
     /// Todas as etapas terminaram bem.
@@ -941,9 +427,10 @@ impl Janela {
         self.ler_pagina(self.atual);
     }
 
-    /// Recebe o que as threads mandaram: leituras, linhas do log e o fim de cada etapa.
+    /// Recebe o que as threads mandaram: leituras, linhas do log, perguntas e o fim de cada etapa.
     fn receber(&mut self) {
-        for (i, pagina) in ORDEM.iter().enumerate() {
+        for pagina in self.plataforma.paginas() {
+            let i = pagina.indice();
             let chegou = match self.rx[i].as_ref() {
                 // o canal fica até a resposta chegar; se a thread morreu sem responder, ele é
                 // largado para a leitura poder ser pedida de novo
@@ -967,6 +454,11 @@ impl Janela {
                 self.log.pop_front();
             }
             self.log.push_back(linha);
+        }
+        if self.pergunta.is_none() {
+            if let Ok(p) = self.rx_pergunta.try_recv() {
+                self.pergunta = Some(p);
+            }
         }
         // o fim da etapa em andamento (o canal só é largado quando chegou algo ou fechou)
         let (fim, fechou) = match self.andamento.as_ref().and_then(|a| a.rx.as_ref()) {
@@ -1009,6 +501,7 @@ impl Janela {
     /// A mensagem de estado da página e o tom dela.
     fn mensagem(&self) -> (String, Tom) {
         let i = self.atual.indice();
+        let carregando = self.info().carregando;
         if let Some(a) = &self.andamento {
             let titulo = a.titulo.trim_end_matches('?');
             return (
@@ -1025,75 +518,25 @@ impl Janela {
             return (format!("{msg}{reconfirmando}"), *tom);
         }
         let Some(dados) = &self.dados[i] else {
-            return (self.atual.carregando().to_string(), Tom::Info);
+            return (carregando.to_string(), Tom::Info);
         };
         if self.rx[i].is_some() {
-            return (
-                format!("Verificando de novo… {}", self.atual.carregando()),
-                Tom::Info,
-            );
+            return (format!("Verificando de novo… {carregando}"), Tom::Info);
         }
-        match dados {
-            Dados::Drivers(d) => {
-                let n = d.firmware.len() + d.dispositivos.iter().filter(|dd| !dd.instalado).count();
-                if n > 0 {
-                    (
-                        format!("Encontramos {n} driver(s) ou atualização(ões) de firmware para instalar ou atualizar."),
-                        Tom::Info,
-                    )
-                } else {
-                    (
-                        "✔ Tudo certo! Os drivers deste computador estão em dia.".to_string(),
-                        Tom::Ok,
-                    )
-                }
-            }
-            Dados::Jogos(j) => {
-                let n = j
-                    .componentes
-                    .iter()
-                    .filter(|c| !c.instalado && c.essencial)
-                    .count();
-                if n > 0 {
-                    (
-                        format!("Faltam {n} componente(s) para os jogos funcionarem bem."),
-                        Tom::Info,
-                    )
-                } else {
-                    (
-                        "✔ Tudo pronto! Este computador tem tudo o que os jogos precisam."
-                            .to_string(),
-                        Tom::Ok,
-                    )
-                }
-            }
-            Dados::Otimiza(p, s) => {
-                let mut msg = resumo_ajustes(&p.ajustes);
-                if let Some(erro) = &s.erro {
-                    msg.push_str(&format!(
-                        " ⚠ Não consegui ler o registro dos ajustes da sessão ({erro}): os da sessão \
-                         ficam de fora até o arquivo ser corrigido (veja Detalhes)."
-                    ));
-                }
-                (msg, Tom::Info)
-            }
-            Dados::Saude(r) => {
-                let (msg, cor) = msg_saude(r);
-                let tom = if cor == VERDE { Tom::Ok } else { Tom::Aviso };
-                (msg, tom)
-            }
-        }
+        dados.mensagem.clone()
     }
 
     /// O texto da descrição fixa embaixo da tabela.
     fn descricao(&self) -> String {
+        let dica = self.info().dica;
         let Some(dados) = &self.dados[self.atual.indice()] else {
-            return self.atual.dica().to_string();
+            return dica.to_string();
         };
         let Some(chave) = &self.selecionado else {
-            return self.atual.dica().to_string();
+            return dica.to_string();
         };
-        tela(dados)
+        dados
+            .tela
             .linhas
             .iter()
             .find_map(|l| match l {
@@ -1104,7 +547,7 @@ impl Janela {
                 } if k == chave => Some(descricao.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| self.atual.dica().to_string())
+            .unwrap_or_else(|| dica.to_string())
     }
 }
 
@@ -1120,13 +563,17 @@ impl Janela {
         self.atual.hash(&mut h);
         self.selecionado.hash(&mut h);
         self.detalhes.hash(&mut h);
-        self.confirmacao.hash(&mut h);
+        self.pergunta.is_some().hash(&mut h);
+        self.confirmacao
+            .as_ref()
+            .map(|c| (&c.titulo, &c.texto, c.etapas.len()))
+            .hash(&mut h);
         self.resultado.hash(&mut h);
         self.andamento
             .as_ref()
             .map(|a| (a.pendentes.len(), a.rx.is_some(), a.feitos, a.ignorados))
             .hash(&mut h);
-        for i in 0..4 {
+        for i in 0..5 {
             let mut marcas: Vec<&String> = self.marcados[i].iter().collect();
             marcas.sort();
             marcas.hash(&mut h);
@@ -1150,6 +597,7 @@ impl Janela {
         self.painel_central(ui);
         self.janela_detalhes(ui);
         self.dialogo_de_confirmacao(ui);
+        self.dialogo_da_pergunta(ui);
         if self.assinatura() != antes {
             ui.ctx().request_repaint();
         }
@@ -1157,6 +605,7 @@ impl Janela {
 
     fn painel_lateral(&mut self, ui: &mut Ui) {
         let executando = self.andamento.is_some();
+        let paginas = self.plataforma.paginas();
         egui::Panel::left("lateral")
             .exact_size(232.0)
             .resizable(false)
@@ -1182,8 +631,8 @@ impl Janela {
                     });
                 });
                 ui.add_space(26.0);
-                for pagina in ORDEM {
-                    self.item_menu(ui, pagina);
+                for pagina in paginas {
+                    self.item_menu(ui, *pagina);
                     ui.add_space(2.0);
                 }
                 ui.with_layout(egui::Layout::bottom_up(Align::LEFT), |ui| {
@@ -1219,6 +668,7 @@ impl Janela {
     /// quando ativo. O texto é pintado (não é um widget), então o clique vale para o item inteiro.
     fn item_menu(&mut self, ui: &mut Ui, pagina: Pagina) {
         let ativo = self.atual == pagina;
+        let info = self.plataforma.info(pagina);
         let largura = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(largura, 52.0), Sense::click());
         let hover = resp.hovered() && !ativo;
@@ -1242,7 +692,7 @@ impl Janela {
                 (false, false) => Color32::TRANSPARENT,
             },
         );
-        let (titulo, descricao) = pagina.menu();
+        let (titulo, descricao) = info.menu;
         let x = rect.left() + 16.0;
         p.text(
             Pos2::new(x, rect.center().y),
@@ -1278,12 +728,15 @@ impl Janela {
     /// (desabilitados quando não cabe usá-los).
     fn painel_base(&mut self, ui: &mut Ui) {
         let pagina = self.atual;
-        let contagem = self.dados[pagina.indice()]
+        let info = self.plataforma.info(pagina);
+        let i = pagina.indice();
+        let contagem = self.dados[i]
             .as_ref()
-            .map(|d| contagem(d, &self.marcados[pagina.indice()]))
+            .map(|d| self.plataforma.contagem(pagina, d, &self.marcados[i]))
             .unwrap_or_default();
         let livre = self.livre();
-        let lendo = self.rx[pagina.indice()].is_some();
+        let lendo = self.rx[i].is_some();
+        let extras = self.plataforma.extras(pagina, self.dados[i].as_ref());
         let mut detalhes = self.detalhes;
         let mut fila: Vec<Pedido> = Vec::new();
 
@@ -1310,28 +763,14 @@ impl Janela {
                     }
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         // o botão principal (o mais à direita)
-                        let (texto, pedido_feito) = match pagina {
-                            Pagina::Drivers if contagem.instalar > 0 => (
-                                format!("Instalar {} driver(s)", contagem.instalar),
-                                Some(Pedido::Instalar),
-                            ),
-                            Pagina::Jogos if contagem.instalar > 0 => (
-                                format!("Instalar {} componente(s)", contagem.instalar),
-                                Some(Pedido::Instalar),
-                            ),
-                            Pagina::Otimiza if contagem.aplicar > 0 => (
-                                format!("Aplicar {} ajuste(s)", contagem.aplicar),
-                                Some(Pedido::Aplicar),
-                            ),
-                            Pagina::Otimiza => ("Aplicar ajustes".to_string(), None),
-                            _ => ("Verificar de novo".to_string(), Some(Pedido::Verificar)),
-                        };
+                        let (texto, pedido_feito) = texto_do_primario(pagina, &info, contagem);
+                        let sem_admin = !info.admin && contagem.primario > 0;
                         let texto = if lendo {
                             "Verificando…".to_string()
                         } else {
                             texto
                         };
-                        let ativo = livre && pedido_feito.is_some() && !lendo;
+                        let ativo = livre && pedido_feito.is_some() && !lendo && !sem_admin;
                         let r = botao_azul(ui, &texto, ativo);
                         self.retangulos.insert("botao:primario".to_string(), r.rect);
                         self.textos
@@ -1341,38 +780,49 @@ impl Janela {
                                 fila.push(pedido_feito);
                             }
                         }
-                        match pagina {
-                            Pagina::Drivers => {
-                                let r = botao(
-                                    ui,
-                                    "Atualizar firmware",
-                                    CARTAO_2,
-                                    livre && !lendo && contagem.tem_firmware,
-                                );
-                                self.retangulos.insert("botao:firmware".to_string(), r.rect);
-                                if r.clicked() {
-                                    fila.push(Pedido::Firmware);
-                                }
+                        // os botões secundários, da direita para a esquerda
+                        if info.tem_firmware {
+                            let r = botao(
+                                ui,
+                                "Atualizar firmware",
+                                CARTAO_2,
+                                livre && !lendo && contagem.tem_firmware,
+                            );
+                            self.retangulos.insert("botao:firmware".to_string(), r.rect);
+                            if r.clicked() {
+                                fila.push(Pedido::Firmware);
                             }
-                            Pagina::Otimiza => {
-                                let r = botao(
-                                    ui,
-                                    "Desfazer",
-                                    CARTAO_2,
-                                    livre && !lendo && contagem.desfazer > 0,
-                                );
-                                self.retangulos.insert("botao:desfazer".to_string(), r.rect);
-                                if r.clicked() {
-                                    fila.push(Pedido::Desfazer);
-                                }
-                                let r = botao(ui, "Desfazer tudo", CARTAO_2, livre && !lendo);
-                                self.retangulos
-                                    .insert("botao:desfazer_tudo".to_string(), r.rect);
-                                if r.clicked() {
-                                    fila.push(Pedido::DesfazerTudo);
-                                }
+                        }
+                        if info.tem_desfazer {
+                            let r = botao(
+                                ui,
+                                "Desfazer tudo",
+                                CARTAO_2,
+                                livre && !lendo && contagem.desfazer_tudo > 0,
+                            );
+                            self.retangulos
+                                .insert("botao:desfazer_tudo".to_string(), r.rect);
+                            if r.clicked() {
+                                fila.push(Pedido::DesfazerTudo);
                             }
-                            Pagina::Jogos | Pagina::Saude => {}
+                            let r = botao(
+                                ui,
+                                "Desfazer",
+                                CARTAO_2,
+                                livre && !lendo && contagem.desfazer > 0,
+                            );
+                            self.retangulos.insert("botao:desfazer".to_string(), r.rect);
+                            if r.clicked() {
+                                fila.push(Pedido::Desfazer);
+                            }
+                        }
+                        for extra in &extras {
+                            let r = botao(ui, extra.rotulo, CARTAO_2, livre && !lendo);
+                            self.retangulos
+                                .insert(format!("extra:{}", extra.id), r.rect);
+                            if r.clicked() {
+                                fila.push(Pedido::Extra(extra.id));
+                            }
                         }
                     });
                 });
@@ -1386,6 +836,7 @@ impl Janela {
     /// A barra de seleção em cima da tabela.
     fn barra_selecao(&mut self, ui: &mut Ui) {
         let pagina = self.atual;
+        let info = self.plataforma.info(pagina);
         let livre = self.livre() && self.rx[pagina.indice()].is_none();
         let mut marcar_todos = false;
         let mut desmarcar_todos = false;
@@ -1413,7 +864,7 @@ impl Janela {
             if r.clicked() {
                 desmarcar_todos = true;
             }
-            if pagina == Pagina::Otimiza {
+            if info.recomendados {
                 ui.add_space(16.0);
                 let r = botao_de_texto(ui, "Marcar recomendados", livre);
                 self.retangulos
@@ -1433,7 +884,7 @@ impl Janela {
             self.marcar_linhas(false, &[]);
             let novos: Vec<String> = self.dados[pagina.indice()]
                 .as_ref()
-                .map(|d| pre_marcados(d).into_iter().collect())
+                .map(|d| d.recomendados.iter().cloned().collect())
                 .unwrap_or_default();
             self.marcar_linhas(true, &novos);
         }
@@ -1472,13 +923,35 @@ impl Janela {
         );
     }
 
+    /// Os avisos fixos da página (o site da AMD, o relatório), logo abaixo da linha de estado.
+    fn avisos(&mut self, ui: &mut Ui) {
+        let Some(dados) = &self.dados[self.atual.indice()] else {
+            return;
+        };
+        if dados.extras.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        for aviso in &dados.extras {
+            ui.add(
+                egui::Label::new(RichText::new(aviso).size(12.0).color(LARANJA))
+                    .wrap()
+                    .selectable(false),
+            );
+        }
+        ui.add_space(2.0);
+    }
+
     /// A tabela: cabeçalho fixo e linhas de altura fixa dentro de uma rolagem.
     fn tabela(&mut self, ui: &mut Ui, altura: f32) {
         let pagina = self.atual;
+        let info = self.plataforma.info(pagina);
         let lendo = self.dados[pagina.indice()].is_none();
-        let tela = self.dados[pagina.indice()].as_ref().map(tela);
-        let grade = tela.as_ref().map_or_else(|| grade_da(pagina), |t| t.grade);
-        let linhas: &[LinhaTela] = tela.as_ref().map_or(&[], |t| &t.linhas);
+        // as linhas são copiadas para a tabela poder marcar e selecionar durante o desenho
+        let (grade, linhas) = match self.dados[pagina.indice()].as_ref() {
+            Some(d) => (d.tela.grade, d.tela.linhas.clone()),
+            None => (info.grade, Vec::new()),
+        };
         let largura = ui.available_width();
         egui::Frame::new()
             .fill(CARTAO)
@@ -1495,15 +968,14 @@ impl Janela {
                     .auto_shrink([false; 2])
                     .id_salt(("tabela", pagina.chave()))
                     .show(ui, |ui| {
-                        // as linhas já têm a altura certa: sem espaço extra entre elas, as oito da
-                        // Otimização com os três grupos cabem na janela mínima sem rolar
+                        // as linhas já têm a altura certa: sem espaço extra entre elas
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.set_min_width(ui.available_width());
                         let largura = ui.available_width();
                         if linhas.is_empty() {
                             // enquanto a leitura não chega, o cartão já está no lugar: nada salta
                             let texto = if lendo {
-                                pagina.carregando()
+                                info.carregando
                             } else {
                                 "Nada para mostrar nesta página."
                             };
@@ -1517,7 +989,7 @@ impl Janela {
                                 SUAVE,
                             );
                         }
-                        for linha in linhas {
+                        for linha in &linhas {
                             match linha {
                                 LinhaTela::Categoria(nome) => {
                                     tabela::categoria(ui, largura, nome);
@@ -1554,32 +1026,31 @@ impl Janela {
             });
     }
 
-    /// A grade fixa de reparos da Saúde (como no Windows).
+    /// A grade fixa de reparos da Saúde (como no Windows: até quatro por linha).
     fn reparos(&mut self, ui: &mut Ui) {
+        let info = self.plataforma.info(self.atual);
+        if info.reparos.is_empty() {
+            return;
+        }
         ui.add_space(10.0);
-        let livre = self.livre() && self.rx[Pagina::Saude.indice()].is_none();
+        let livre = self.livre() && self.rx[self.atual.indice()].is_none() && info.admin;
         let mut fila: Vec<Pedido> = Vec::new();
-        rotulo_fixo(ui, 18.0, "Reparos", SUAVE, 12.0, false);
+        tabela::rotulo_fixo(ui, 18.0, "Reparos", SUAVE, 12.0, false);
         ui.add_space(4.0);
         let largura = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(largura, 34.0), Sense::hover());
-        let mut filho = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect)
-                .layout(egui::Layout::left_to_right(Align::Center)),
-        );
-        let de_cada = (largura - 16.0) / REPAROS.len() as f32;
-        for (n, acao) in REPAROS.iter().enumerate() {
-            let r = botao_largura(&mut filho, &acao.rotulo(), de_cada, CARTAO_2, livre)
-                .on_hover_text(acao.confirmacao());
-            self.retangulos
-                .insert(format!("reparo:{}", acao_chave(*acao)), r.rect);
-            if r.clicked() {
-                fila.push(Pedido::Reparo(*acao));
+        let colunas = REPAROS_POR_LINHA.min(info.reparos.len()).max(1);
+        let de_cada = (largura - 8.0 * (colunas - 1) as f32) / colunas as f32;
+        for (n, (id, rotulo)) in info.reparos.iter().enumerate() {
+            if n % colunas == 0 {
+                ui.add_space(if n == 0 { 0.0 } else { 8.0 });
             }
-            if n + 1 < REPAROS.len() {
-                filho.add_space(8.0);
-            }
+            ui.horizontal(|ui| {
+                let r = botao_largura(ui, rotulo, de_cada, CARTAO_2, livre);
+                self.retangulos.insert(format!("reparo:{id}"), r.rect);
+                if r.clicked() {
+                    fila.push(Pedido::Reparo(id));
+                }
+            });
         }
         for pedido_feito in fila {
             self.fazer_pedido(pedido_feito);
@@ -1589,7 +1060,7 @@ impl Janela {
     /// A descrição do que está selecionado, fixa embaixo.
     fn painel_descricao(&mut self, ui: &mut Ui) {
         let texto = self.descricao();
-        rotulo_fixo(ui, ALTURA_DESCRICAO, &texto, SUAVE, 13.0, true);
+        tabela::rotulo_fixo(ui, ALTURA_DESCRICAO, &texto, SUAVE, 13.0, true);
     }
 
     fn painel_central(&mut self, ui: &mut Ui) {
@@ -1605,27 +1076,32 @@ impl Janela {
                 // tabela começa sempre no mesmo ponto
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let pagina = self.atual;
-                rotulo_fixo(ui, ALTURA_TITULO, pagina.titulo(), TEXTO, 24.0, false);
-                rotulo_fixo(ui, ALTURA_SUB, pagina.sub(), SUAVE, 13.0, true);
+                let info = self.plataforma.info(pagina);
+                tabela::rotulo_fixo(ui, ALTURA_TITULO, info.titulo, TEXTO, 24.0, false);
+                tabela::rotulo_fixo(ui, ALTURA_SUB, info.sub, SUAVE, 13.0, true);
                 ui.add_space(6.0);
-                if pagina.tem_caixinha() {
+                if info.tem_marcadores {
                     self.barra_selecao(ui);
                 }
                 ui.add_space(4.0);
                 self.linha_estado(ui);
+                self.avisos(ui);
                 ui.add_space(10.0);
+                let linhas_rep = if info.reparos.is_empty() {
+                    0
+                } else {
+                    info.reparos.len().div_ceil(REPAROS_POR_LINHA)
+                };
                 let embaixo = 10.0
                     + ALTURA_DESCRICAO
-                    + if pagina == Pagina::Saude {
-                        ALTURA_REPAROS
-                    } else {
+                    + if linhas_rep == 0 {
                         0.0
+                    } else {
+                        18.0 + 4.0 + 32.0 * linhas_rep as f32 + 8.0 * (linhas_rep - 1) as f32 + 10.0
                     };
                 let altura_tabela = (ui.available_height() - embaixo).max(120.0);
                 self.tabela(ui, altura_tabela);
-                if pagina == Pagina::Saude {
-                    self.reparos(ui);
-                }
+                self.reparos(ui);
                 ui.add_space(10.0);
                 self.painel_descricao(ui);
             });
@@ -1676,7 +1152,7 @@ impl Janela {
 
     /// O diálogo de confirmação: nada roda sem "Continuar"; fechar ou cancelar não roda nada.
     fn dialogo_de_confirmacao(&mut self, ui: &mut Ui) {
-        let Some(conf) = self.confirmacao.clone() else {
+        let Some(conf) = self.confirmacao.take() else {
             return;
         };
         let mut clicou: Option<bool> = None;
@@ -1718,11 +1194,83 @@ impl Janela {
                 });
             });
         if clicou == Some(true) {
-            self.comecar();
+            self.comecar(conf);
         } else if clicou == Some(false) || resposta.should_close() {
-            self.confirmacao = None;
+            // cancelar: a confirmação é largada, nada roda
+        } else {
+            self.confirmacao = Some(conf);
         }
     }
+
+    /// A pergunta de uma etapa em andamento (ponto de restauração, reiniciar agora).
+    fn dialogo_da_pergunta(&mut self, ui: &mut Ui) {
+        let Some(p) = self.pergunta.take() else {
+            return;
+        };
+        let mut respondeu: Option<bool> = None;
+        let resposta = egui::Modal::new(Id::unique("pergunta"))
+            .frame(
+                Frame::new()
+                    .fill(CARTAO)
+                    .stroke(Stroke::new(1.0, LARANJA))
+                    .inner_margin(Margin::symmetric(20, 16)),
+            )
+            .show(ui, |ui| {
+                ui.set_width(520.0);
+                ui.label(RichText::new(&p.titulo).strong().size(16.0).color(TEXTO));
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(&p.texto).size(13.0).color(TEXTO)).wrap());
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    let r = botao(ui, "Não", CARTAO_2, true);
+                    self.retangulos.insert("botao:nao".to_string(), r.rect);
+                    if r.clicked() {
+                        respondeu = Some(false);
+                    }
+                    let r = botao_azul(ui, "Sim", true);
+                    self.retangulos.insert("botao:sim".to_string(), r.rect);
+                    if r.clicked() {
+                        respondeu = Some(true);
+                    }
+                });
+            });
+        match respondeu {
+            Some(sim) => {
+                let _ = p.responder.send(sim);
+            }
+            None if resposta.should_close() => {
+                let _ = p.responder.send(false);
+            }
+            None => self.pergunta = Some(p),
+        }
+    }
+}
+
+/// O texto e o pedido do botão principal, conforme a página e a contagem.
+fn texto_do_primario(
+    pagina: Pagina,
+    info: &InfoPagina,
+    contagem: Contagem,
+) -> (String, Option<Pedido>) {
+    if !info.admin && contagem.primario > 0 {
+        let texto = match pagina {
+            Pagina::Drivers | Pagina::Jogos => "Instalar (precisa de administrador)".to_string(),
+            _ => "Aplicar (precisa de administrador)".to_string(),
+        };
+        return (texto, Some(Pedido::Primario));
+    }
+    if contagem.primario > 0 {
+        let texto = match pagina {
+            Pagina::Drivers => format!("Instalar {} driver(s)", contagem.primario),
+            Pagina::Jogos => format!("Instalar {} componente(s)", contagem.primario),
+            _ => format!("Aplicar {} ajuste(s)", contagem.primario),
+        };
+        return (texto, Some(Pedido::Primario));
+    }
+    if matches!(pagina, Pagina::Otimiza | Pagina::Escritorio) {
+        return ("Aplicar ajustes".to_string(), None);
+    }
+    (info.vazio.to_string(), Some(Pedido::Verificar))
 }
 
 /// Um bloco de linhas do log (as linhas de erro ficam em laranja).
@@ -1740,21 +1288,15 @@ fn bloco_de_log(ui: &mut Ui, texto: &str, erro: bool) {
     );
 }
 
-/// A chave de um reparo para os retângulos dos testes.
-fn acao_chave(acao: Acao) -> &'static str {
-    match acao {
-        Acao::LimparDns => "dns",
-        Acao::DestravarImpressao => "impressao",
-        Acao::LimparTemporarios => "temporarios",
-        _ => "outra",
-    }
-}
-
 impl eframe::App for Janela {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.desenhar(ui);
     }
 }
 
-#[cfg(test)]
+// a tabela é usada pelos testes do módulo e pela janela
+#[allow(unused_imports)]
+use tabela::Grade as _Grade;
+
+#[cfg(all(test, target_os = "linux"))]
 mod testes;

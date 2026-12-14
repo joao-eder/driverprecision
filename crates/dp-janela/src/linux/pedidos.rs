@@ -1,6 +1,6 @@
-//! Os pedidos que a janela sabe montar, sem desenhar nada: o que cada botão vai fazer, com que
-//! argumentos e o que a pessoa lê antes de confirmar. Tudo aqui é função pura dos dados da página
-//! e das linhas marcadas — por isso os testes conferem o pedido sem abrir janela.
+//! Os pedidos que a janela do Linux sabe montar, sem desenhar nada: o que cada botão vai fazer,
+//! com que argumentos e o que a pessoa lê antes de confirmar. Tudo aqui é função pura dos dados da
+//! página e das linhas marcadas — por isso os testes conferem o pedido sem abrir janela.
 //!
 //! Regras que valem para todo pedido:
 //!
@@ -13,6 +13,7 @@
 //!   (sem o registro o app não sabe o que devolver).
 
 use std::collections::HashSet;
+use std::sync::mpsc::Sender;
 
 use dp_core::Relatorio;
 use dp_core::{recomendados, Acao, Ajuste, Risco};
@@ -21,8 +22,13 @@ use dp_platform::linux::{
     FirmwareAtualizacao, PaginaOtimizacao, RegistroUsuario,
 };
 
+use crate::log::{Etapa as TraitEtapa, Fim, LinhaLog, Perguntar};
+use crate::{Confirmacao, Contagem, Pedido};
+
+use super::threads;
+
 /// O que uma página mostra, depois de lida.
-pub(super) enum Dados {
+pub(crate) enum Dados {
     Saude(Relatorio),
     Drivers(DadosDrivers),
     Jogos(EstadoJogos),
@@ -31,7 +37,7 @@ pub(super) enum Dados {
 
 /// O que a janela precisa saber dos ajustes da sessão que o próprio app já aplicou.
 #[derive(Debug, Default)]
-pub(super) struct EstadoSessao {
+pub(crate) struct EstadoSessao {
     /// Os ajustes da sessão aplicados pelo app e ainda não desfeitos.
     pub registro: RegistroUsuario,
     /// Por que o registro não pôde ser lido (`None` = lido).
@@ -40,27 +46,27 @@ pub(super) struct EstadoSessao {
 
 impl EstadoSessao {
     /// Se os ajustes da sessão podem ser aplicados ou desfeitos.
-    pub(super) fn sessao_utilizavel(&self) -> bool {
+    pub(crate) fn sessao_utilizavel(&self) -> bool {
         self.erro.is_none()
     }
 }
 
 /// As chaves das linhas marcáveis (cada página com o seu prefixo, para não haver choque).
-pub(super) fn chave_driver(modelo: &str) -> String {
+pub(crate) fn chave_driver(modelo: &str) -> String {
     format!("drv:{modelo}")
 }
 
-pub(super) fn chave_firmware(dispositivo: &str) -> String {
+pub(crate) fn chave_firmware(dispositivo: &str) -> String {
     format!("fw:{dispositivo}")
 }
 
-pub(super) fn chave_jogo(nome: &str) -> String {
+pub(crate) fn chave_jogo(nome: &str) -> String {
     format!("jg:{nome}")
 }
 
 /// O que fica marcado ao abrir a página: o que está pendente (Drivers e Jogos) ou os recomendados
 /// que ainda não estão ativos (Otimização), como no Windows.
-pub(super) fn pre_marcados(dados: &Dados) -> HashSet<String> {
+pub(crate) fn pre_marcados(dados: &Dados) -> HashSet<String> {
     match dados {
         Dados::Drivers(d) => d
             .firmware
@@ -88,24 +94,10 @@ pub(super) fn pre_marcados(dados: &Dados) -> HashSet<String> {
 }
 
 /// O que os botões da página contam.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Contagem {
-    /// Linhas marcadas que o botão principal instala (Drivers e Jogos).
-    pub instalar: usize,
-    /// Ajustes marcados que ainda dá para aplicar.
-    pub aplicar: usize,
-    /// Ajustes marcados que têm reverso (para o botão "Desfazer").
-    pub desfazer: usize,
-    /// Se há atualização de firmware pendente.
-    pub tem_firmware: bool,
-    /// Componentes de jogos que faltam (os essenciais).
-    pub faltam_jogos: usize,
-}
-
-pub(super) fn contagem(dados: &Dados, marcados: &HashSet<String>) -> Contagem {
+pub(crate) fn contagem(dados: &Dados, marcados: &HashSet<String>) -> Contagem {
     match dados {
         Dados::Drivers(d) => Contagem {
-            instalar: marcados
+            primario: marcados
                 .iter()
                 .filter(|chave| {
                     d.dispositivos
@@ -120,12 +112,12 @@ pub(super) fn contagem(dados: &Dados, marcados: &HashSet<String>) -> Contagem {
             ..Contagem::default()
         },
         Dados::Jogos(j) => Contagem {
-            instalar: j
+            primario: j
                 .componentes
                 .iter()
                 .filter(|c| !c.instalado && marcados.contains(&chave_jogo(c.nome)))
                 .count(),
-            faltam_jogos: j
+            faltam: j
                 .componentes
                 .iter()
                 .filter(|c| !c.instalado && c.essencial)
@@ -133,7 +125,7 @@ pub(super) fn contagem(dados: &Dados, marcados: &HashSet<String>) -> Contagem {
             ..Contagem::default()
         },
         Dados::Otimiza(p, s) => Contagem {
-            aplicar: p
+            primario: p
                 .ajustes
                 .iter()
                 .filter(|i| {
@@ -147,34 +139,20 @@ pub(super) fn contagem(dados: &Dados, marcados: &HashSet<String>) -> Contagem {
                 .iter()
                 .filter(|i| marcados.contains(i.ajuste.id()) && i.ajuste.tem_reverso())
                 .count(),
+            desfazer_tudo: p
+                .ajustes
+                .iter()
+                .filter(|i| marcados.contains(i.ajuste.id()) && i.ajuste.tem_reverso())
+                .count(),
             ..Contagem::default()
         },
         Dados::Saude(_) => Contagem::default(),
     }
 }
 
-/// O que a pessoa pediu num botão.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Pedido {
-    /// Reler a página.
-    Verificar,
-    /// "Instalar N driver(s)" / "Instalar N componente(s)".
-    Instalar,
-    /// "Atualizar firmware": tudo que está pendente.
-    Firmware,
-    /// "Aplicar N ajuste(s)".
-    Aplicar,
-    /// "Desfazer" os ajustes marcados.
-    Desfazer,
-    /// "Desfazer tudo".
-    DesfazerTudo,
-    /// Um reparo da Saúde.
-    Reparo(Acao),
-}
-
 /// Uma etapa de um pedido confirmado.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum Etapa {
+pub(crate) enum Etapa {
     /// O binário privilegiado, por `pkexec` (pede a senha): os argumentos e quantos itens a
     /// chamada cobre.
     Senha(Vec<String>, usize),
@@ -182,9 +160,9 @@ pub(super) enum Etapa {
     Sessao(Vec<Ajuste>, bool),
 }
 
-impl Etapa {
+impl TraitEtapa for Etapa {
     /// Uma linha para o log e para os testes ("senha: lote swappiness-10+trim").
-    pub(super) fn descricao(&self) -> String {
+    fn descricao(&self) -> String {
         match self {
             Etapa::Senha(args, _) => format!("senha: {}", args.join(" ")),
             Etapa::Sessao(ajustes, desfazer) => format!(
@@ -194,24 +172,21 @@ impl Etapa {
             ),
         }
     }
+
+    fn executar(&self, log: &Sender<LinhaLog>, _perguntar: &dyn Perguntar) -> Fim {
+        match self {
+            Etapa::Senha(args, itens) => threads::rodar_com_senha(args, *itens, log),
+            Etapa::Sessao(ajustes, desfazer) => threads::rodar_sessao(ajustes, *desfazer, log),
+        }
+    }
 }
 
-/// Um pedido esperando a pessoa confirmar. "Continuar" roda as etapas na ordem.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Confirmacao {
-    pub(super) titulo: String,
-    pub(super) texto: String,
-    /// Se alguma etapa pede a senha.
-    pub(super) senha: bool,
-    pub(super) etapas: Vec<Etapa>,
-    /// Quantos itens o pedido cobre.
-    pub(super) total: usize,
-    /// A mensagem quando deu certo.
-    pub(super) feito: String,
-    /// A mensagem quando deu certo mas nada precisou ser mudado.
-    pub(super) vazio: String,
-    /// Acrescentada à mensagem quando há linhas marcadas que o pedido deixa de fora.
-    pub(super) nota: String,
+/// Põe as etapas na forma que a janela guarda.
+fn caixa(etapas: Vec<Etapa>) -> Vec<Box<dyn TraitEtapa>> {
+    etapas
+        .into_iter()
+        .map(|e| Box::new(e) as Box<dyn TraitEtapa>)
+        .collect()
 }
 
 /// "• a\n• b"
@@ -232,41 +207,52 @@ fn maiuscula(texto: &str) -> String {
     }
 }
 
+/// A ação de um dos reparos da Saúde, pelo id que a janela usa.
+fn acao_do_reparo(id: &str) -> Option<Acao> {
+    match id {
+        "dns" => Some(Acao::LimparDns),
+        "impressao" => Some(Acao::DestravarImpressao),
+        "temporarios" => Some(Acao::LimparTemporarios),
+        _ => None,
+    }
+}
+
 /// Monta o pedido. `Err` é o que dizer quando não há o que fazer (a janela só mostra a mensagem).
-pub(super) fn pedido(
+pub(crate) fn pedido(
     pedido: &Pedido,
     dados: &Dados,
     marcados: &HashSet<String>,
 ) -> Result<Confirmacao, String> {
     match (pedido, dados) {
-        (Pedido::Instalar, Dados::Drivers(d)) => pedido_instalar(d, marcados),
+        (Pedido::Primario, Dados::Drivers(d)) => pedido_instalar(d, marcados),
         (Pedido::Firmware, Dados::Drivers(d)) => pedido_firmware(d),
-        (Pedido::Instalar, Dados::Jogos(j)) => pedido_jogos(j, marcados),
-        (Pedido::Aplicar, Dados::Otimiza(p, s)) => pedido_aplicar(p, s, marcados),
+        (Pedido::Primario, Dados::Jogos(j)) => pedido_jogos(j, marcados),
+        (Pedido::Primario, Dados::Otimiza(p, s)) => pedido_aplicar(p, s, marcados),
         (Pedido::Desfazer, Dados::Otimiza(p, s)) => pedido_desfazer(p, s, marcados),
         (Pedido::DesfazerTudo, Dados::Otimiza(_, s)) => pedido_desfazer_tudo(s),
-        (Pedido::Reparo(acao), _) => Ok(pedido_reparo(*acao)),
+        (Pedido::Reparo(id), _) => pedido_reparo(id),
         (Pedido::Verificar, _) => Err("verificar não é um pedido com etapas".to_string()),
-        (Pedido::Instalar, _) | (Pedido::Firmware, _) => {
-            Err("esta página não instala nada".to_string())
-        }
-        (Pedido::Aplicar, _) | (Pedido::Desfazer, _) | (Pedido::DesfazerTudo, _) => {
+        (Pedido::Extra(_), _) => Err("esta página não tem botão extra".to_string()),
+        (Pedido::Primario, _) => Err("esta página não instala nada".to_string()),
+        (Pedido::Firmware, _) => Err("esta página não atualiza firmware".to_string()),
+        (Pedido::Desfazer, _) | (Pedido::DesfazerTudo, _) => {
             Err("só a Otimização tem ajustes".to_string())
         }
     }
 }
 
-fn pedido_reparo(acao: Acao) -> Confirmacao {
-    Confirmacao {
+fn pedido_reparo(id: &str) -> Result<Confirmacao, String> {
+    let acao = acao_do_reparo(id).ok_or_else(|| "reparo desconhecido".to_string())?;
+    Ok(Confirmacao {
         titulo: acao.rotulo(),
         texto: acao.confirmacao(),
         senha: true,
-        etapas: vec![Etapa::Senha(comando_privilegiado(acao), 1)],
+        etapas: caixa(vec![Etapa::Senha(comando_privilegiado(acao), 1)]),
         total: 1,
         feito: format!("{}.", maiuscula(&acao.feito())),
         vazio: String::new(),
         nota: String::new(),
-    }
+    })
 }
 
 /// "Instalar N driver(s)": os drivers recomendados e as atualizações de firmware marcados. Drivers
@@ -321,7 +307,7 @@ fn pedido_instalar(d: &DadosDrivers, marcados: &HashSet<String>) -> Result<Confi
         titulo: format!("Instalar {} item(ns)?", itens.len()),
         texto,
         senha: true,
-        etapas,
+        etapas: caixa(etapas),
         total: itens.len(),
         feito: format!("{} item(ns) instalado(s).", itens.len()),
         vazio: String::new(),
@@ -347,7 +333,10 @@ fn pedido_firmware(d: &DadosDrivers) -> Result<Confirmacao, String> {
             lista(&itens)
         ),
         senha: true,
-        etapas: vec![Etapa::Senha(vec!["firmware".to_string()], d.firmware.len())],
+        etapas: caixa(vec![Etapa::Senha(
+            vec!["firmware".to_string()],
+            d.firmware.len(),
+        )]),
         total: d.firmware.len(),
         feito: format!("Firmware de {} dispositivo(s) atualizado.", itens.len()),
         vazio: String::new(),
@@ -381,7 +370,7 @@ fn pedido_jogos(j: &EstadoJogos, marcados: &HashSet<String>) -> Result<Confirmac
             lista(&itens)
         ),
         senha: true,
-        etapas: vec![Etapa::Senha(args, itens.len())],
+        etapas: caixa(vec![Etapa::Senha(args, itens.len())]),
         total: itens.len(),
         feito: format!("{} componente(s) instalado(s).", itens.len()),
         vazio: String::new(),
@@ -500,7 +489,7 @@ fn pedido_aplicar(
         titulo: format!("Aplicar {} ajuste(s)?", alvo.len()),
         texto,
         senha: !sistema.is_empty(),
-        etapas: etapas_da_otimizacao(&sistema, &sessao, false),
+        etapas: caixa(etapas_da_otimizacao(&sistema, &sessao, false)),
         total: alvo.len(),
         feito: format!("{} ajuste(s) aplicado(s).", alvo.len()),
         vazio: String::new(),
@@ -539,7 +528,7 @@ fn pedido_desfazer(
             lista(&itens)
         ),
         senha: !sistema.is_empty(),
-        etapas: etapas_da_otimizacao(&sistema, &sessao, true),
+        etapas: caixa(etapas_da_otimizacao(&sistema, &sessao, true)),
         total: itens.len(),
         feito: "Desfeito: o que o app tinha mudado nos ajustes marcados voltou ao valor de antes."
             .to_string(),
@@ -582,7 +571,7 @@ fn pedido_desfazer_tudo(s: &EstadoSessao) -> Result<Confirmacao, String> {
         titulo: "Desfazer tudo?".to_string(),
         texto,
         senha: true,
-        etapas,
+        etapas: caixa(etapas),
         total: sistema.len() + sessao.len(),
         feito: "Desfazer concluído: o que o app tinha mudado nesta tela voltou ao valor de antes."
             .to_string(),
@@ -613,13 +602,14 @@ mod testes {
     const DO_LOTE: [&str; 4] = ["trim", "apt-limpar", "trim-semanal", "perfil-desempenho"];
 
     /// Confere que toda etapa com senha é um verbete da lista fechada do helper.
-    fn so_verbete_fechado(etapas: &[Etapa]) {
-        for etapa in etapas {
-            let Etapa::Senha(args, _) = etapa else {
+    fn so_verbete_fechado(descricoes: &[String]) {
+        for descricao in descricoes {
+            let Some(resto) = descricao.strip_prefix("senha: ") else {
                 continue;
             };
-            assert!(VERBETES.contains(&args[0].as_str()), "{args:?}");
-            match args[0].as_str() {
+            let args: Vec<&str> = resto.split(' ').collect();
+            assert!(VERBETES.contains(&args[0]), "{args:?}");
+            match args[0] {
                 "lote" => {
                     assert_eq!(args.len(), 2, "{args:?}");
                     for item in args[1].split('+') {
@@ -634,8 +624,7 @@ mod testes {
                 "desfazer" => assert!(
                     args[1..]
                         .iter()
-                        .all(|a| ["swappiness", "trim-semanal", "perfil-desempenho"]
-                            .contains(&a.as_str())),
+                        .all(|a| ["swappiness", "trim-semanal", "perfil-desempenho"].contains(a)),
                     "{args:?}"
                 ),
                 "instalar" => assert!(args.len() >= 2, "{args:?}"),
@@ -694,7 +683,7 @@ mod testes {
     }
 
     fn etapas(c: &Confirmacao) -> Vec<String> {
-        c.etapas.iter().map(Etapa::descricao).collect()
+        c.etapas.iter().map(|e| e.descricao()).collect()
     }
 
     #[test]
@@ -717,25 +706,25 @@ mod testes {
             .into_iter()
             .collect()
         );
-        assert_eq!(contagem(&d, &pre).instalar, 2);
+        assert_eq!(contagem(&d, &pre).primario, 2);
         // só o driver: uma chamada `instalar`, sem firmware
         let so_driver = [chave_driver("GP108GLM [NVIDIA RTX A400]")]
             .into_iter()
             .collect();
-        let c = pedido(&Pedido::Instalar, &d, &so_driver).unwrap();
+        let c = pedido(&Pedido::Primario, &d, &so_driver).unwrap();
         assert_eq!(etapas(&c), ["senha: instalar nvidia-driver-570"]);
         assert!(c.texto.contains("NVIDIA RTX A400"));
         assert!(!c.texto.contains("System Firmware"));
-        so_verbete_fechado(&c.etapas);
+        so_verbete_fechado(&etapas(&c));
         // os dois: drivers primeiro, firmware depois
-        let c = pedido(&Pedido::Instalar, &d, &pre).unwrap();
+        let c = pedido(&Pedido::Primario, &d, &pre).unwrap();
         assert_eq!(
             etapas(&c),
             ["senha: instalar nvidia-driver-570", "senha: firmware"]
         );
         assert!(c.texto.contains("BIOS"));
         // nada marcado: não há pedido
-        assert!(pedido(&Pedido::Instalar, &d, &HashSet::new()).is_err());
+        assert!(pedido(&Pedido::Primario, &d, &HashSet::new()).is_err());
         // "Atualizar firmware" cobre tudo que está pendente, marcado ou não
         let c = pedido(&Pedido::Firmware, &d, &HashSet::new()).unwrap();
         assert_eq!(etapas(&c), ["senha: firmware"]);
@@ -764,9 +753,9 @@ mod testes {
         });
         let pre = pre_marcados(&j);
         assert_eq!(pre, [chave_jogo("Vulkan")].into_iter().collect());
-        assert_eq!(contagem(&j, &pre).instalar, 1);
-        assert_eq!(contagem(&j, &pre).faltam_jogos, 1);
-        let c = pedido(&Pedido::Instalar, &j, &pre).unwrap();
+        assert_eq!(contagem(&j, &pre).primario, 1);
+        assert_eq!(contagem(&j, &pre).faltam, 1);
+        let c = pedido(&Pedido::Primario, &j, &pre).unwrap();
         assert_eq!(etapas(&c), ["senha: instalar mesa-vulkan-drivers"]);
         // dois componentes do mesmo pacote: o pacote vai uma vez só
         let j2 = Dados::Jogos(EstadoJogos {
@@ -787,7 +776,7 @@ mod testes {
                 },
             ],
         });
-        let c = pedido(&Pedido::Instalar, &j2, &pre_marcados(&j2)).unwrap();
+        let c = pedido(&Pedido::Primario, &j2, &pre_marcados(&j2)).unwrap();
         assert_eq!(etapas(&c), ["senha: instalar wine"]);
         assert_eq!(c.total, 2);
     }
@@ -797,7 +786,7 @@ mod testes {
         let d = otimizacao(&tudo_padrao(), RegistroUsuario::default());
         let pre = pre_marcados(&d);
         assert_eq!(pre.len(), 8);
-        assert_eq!(contagem(&d, &pre).aplicar, 8);
+        assert_eq!(contagem(&d, &pre).primario, 8);
         // com tudo ativo, nada vem marcado
         let ativos: Vec<(Ajuste, EstadoAjuste)> = dp_core::AJUSTES
             .iter()
@@ -811,7 +800,7 @@ mod testes {
     fn aplicar_vai_num_lote_so_e_depois_vem_a_sessao() {
         let d = otimizacao(&tudo_padrao(), RegistroUsuario::default());
         let pre = pre_marcados(&d);
-        let c = pedido(&Pedido::Aplicar, &d, &pre).unwrap();
+        let c = pedido(&Pedido::Primario, &d, &pre).unwrap();
         // os do sistema numa chamada só (uma senha), na ordem da tela; os da sessão depois
         assert_eq!(
             etapas(&c),
@@ -824,10 +813,10 @@ mod testes {
         assert_eq!(c.total, 8);
         assert!(c.texto.contains("risco médio"));
         assert!(c.texto.contains("Perfil de energia: desempenho"));
-        so_verbete_fechado(&c.etapas);
+        so_verbete_fechado(&etapas(&c));
         // só um do sistema: o verbete dele, sem `lote`
         let um = [Ajuste::Swappiness.id().to_string()].into_iter().collect();
-        let c = pedido(&Pedido::Aplicar, &d, &um).unwrap();
+        let c = pedido(&Pedido::Primario, &d, &um).unwrap();
         assert_eq!(
             etapas(&c),
             [format!("senha: swappiness {SWAPPINESS_RECOMENDADO}")]
@@ -836,7 +825,7 @@ mod testes {
         let um = [Ajuste::MouseSemAceleracao.id().to_string()]
             .into_iter()
             .collect();
-        let c = pedido(&Pedido::Aplicar, &d, &um).unwrap();
+        let c = pedido(&Pedido::Primario, &d, &um).unwrap();
         assert_eq!(etapas(&c), ["sessao: aplicar mouse_sem_aceleracao"]);
         assert!(!c.senha);
         assert!(!c.texto.contains("vai pedir a sua senha"), "{}", c.texto);
@@ -860,8 +849,8 @@ mod testes {
             .iter()
             .map(|a| a.id().to_string())
             .collect();
-        assert_eq!(contagem(&d, &tudo).aplicar, 5);
-        let c = pedido(&Pedido::Aplicar, &d, &tudo).unwrap();
+        assert_eq!(contagem(&d, &tudo).primario, 5);
+        let c = pedido(&Pedido::Primario, &d, &tudo).unwrap();
         assert_eq!(
             etapas(&c),
             [
@@ -878,7 +867,7 @@ mod testes {
         ]
         .into_iter()
         .collect();
-        let erro = pedido(&Pedido::Aplicar, &d, &ativos).unwrap_err();
+        let erro = pedido(&Pedido::Primario, &d, &ativos).unwrap_err();
         assert!(erro.contains("já está"), "{erro}");
     }
 
@@ -898,8 +887,8 @@ mod testes {
             },
         );
         let pre = pre_marcados(&d);
-        assert_eq!(contagem(&d, &pre).aplicar, 5);
-        let c = pedido(&Pedido::Aplicar, &d, &pre).unwrap();
+        assert_eq!(contagem(&d, &pre).primario, 5);
+        let c = pedido(&Pedido::Primario, &d, &pre).unwrap();
         assert_eq!(etapas(&c).len(), 1);
         assert!(c.nota.contains("3 ajuste(s) da sua sessão"), "{}", c.nota);
         // desfazer também deixa os da sessão de fora; os do sistema vão só pelo helper, que sabe o
@@ -912,7 +901,7 @@ mod testes {
     }
 
     #[test]
-    fn desfazer_só_o_que_tem_reverso_e_foi_o_app_que_mudou() {
+    fn desfazer_so_o_que_tem_reverso_e_foi_o_app_que_mudou() {
         let mut registro = RegistroUsuario::default();
         registro.registrar(Ajuste::TelaSemApagar.id(), "uint32 300", 1);
         let d = otimizacao(&tudo_padrao(), registro);
@@ -930,7 +919,7 @@ mod testes {
                 "sessao: desfazer tela_sem_apagar".to_string(),
             ]
         );
-        so_verbete_fechado(&c.etapas);
+        so_verbete_fechado(&etapas(&c));
         // um ajuste da sessão que o app não aplicou: não há o que devolver
         let mouse = [Ajuste::MouseSemAceleracao.id().to_string()]
             .into_iter()
@@ -974,14 +963,13 @@ mod testes {
             "falhou",
             "",
         )]));
-        for (acao, verbete) in [
-            (Acao::LimparDns, "dns-limpar"),
-            (Acao::DestravarImpressao, "impressao-destravar"),
-            (Acao::LimparTemporarios, "tmp-limpar"),
+        for (id, verbete) in [
+            ("dns", "dns-limpar"),
+            ("impressao", "impressao-destravar"),
+            ("temporarios", "tmp-limpar"),
         ] {
-            let c = pedido(&Pedido::Reparo(acao), &saude, &HashSet::new()).unwrap();
+            let c = pedido(&Pedido::Reparo(id), &saude, &HashSet::new()).unwrap();
             assert_eq!(etapas(&c), [format!("senha: {verbete}")]);
-            assert_eq!(c.texto, acao.confirmacao());
             assert!(c.senha);
             assert_eq!(c.total, 1);
         }
@@ -994,11 +982,10 @@ mod testes {
     fn pedido_de_botao_que_nao_existe_na_pagina_e_recusado() {
         let d = drivers();
         let vazio = HashSet::new();
-        assert!(pedido(&Pedido::Aplicar, &d, &vazio).is_err());
         assert!(pedido(&Pedido::Desfazer, &d, &vazio).is_err());
         assert!(pedido(&Pedido::DesfazerTudo, &d, &vazio).is_err());
         assert!(pedido(
-            &Pedido::Instalar,
+            &Pedido::Primario,
             &otimizacao(&tudo_padrao(), RegistroUsuario::default()),
             &vazio
         )

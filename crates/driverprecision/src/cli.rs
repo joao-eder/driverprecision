@@ -1,8 +1,8 @@
 //! A linha de comando do Windows: `scan`, `auto`, `baixar` e `instalar`.
 //!
 //! É o `main()` do `driverprecision.py`: as mesmas flags, as mesmas mensagens e os mesmos códigos
-//! de saída. Sem argumentos o Python abre a janela (`driverprecision_gui`); aqui a janela do
-//! Windows entra na etapa 7, e até lá o comando sem argumentos mostra o uso.
+//! de saída. Sem argumentos o Python abre a janela (`driverprecision_gui`); aqui ela é a janela do
+//! `dp-janela` com o backend do Windows.
 
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
@@ -10,6 +10,8 @@ use std::process::ExitCode;
 use dp_core::windows::drivers::Candidato;
 use dp_core::windows::relatorio::{achar_cands, recomendados, Estado};
 use dp_core::Erro;
+#[cfg(feature = "gui")]
+use dp_platform::windows::arquivos::reabrir_como_admin;
 use dp_platform::windows::arquivos::{is_admin, Pastas};
 use dp_platform::windows::download::baixar_um;
 use dp_platform::windows::fontes::AcessoReal;
@@ -55,10 +57,14 @@ impl Contexto {
 /// A entrada: lê os argumentos e despacha. Erros de programa saem como `Erro: ...` (código 1),
 /// como o `main()` do Python; as mensagens de uso saem como o `argparse` (código 2).
 pub fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|a| a != "--sem-elevar")
-        .collect();
+    let brutos: Vec<String> = std::env::args().skip(1).collect();
+    let sem_elevar = brutos.iter().any(|a| a == "--sem-elevar");
+    let args: Vec<String> = brutos.into_iter().filter(|a| a != "--sem-elevar").collect();
+    // Sem argumentos (duplo clique) é a janela, como o Python; `--sem-elevar` marca a instância
+    // que o UAC já reabriu como administrador.
+    if args.is_empty() {
+        return sem_argumentos(sem_elevar);
+    }
     match executar(&args) {
         Ok(codigo) => codigo,
         Err(ex) => {
@@ -66,6 +72,38 @@ pub fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// A janela do app, reabrindo elevada quando dá (um aviso do UAC; recusar continua sem admin,
+/// com as ações desabilitadas, como o `_elevar_se_preciso` do Python).
+#[cfg(feature = "gui")]
+fn sem_argumentos(sem_elevar: bool) -> ExitCode {
+    if !is_admin() && !sem_elevar && reabrir_como_admin() {
+        return ExitCode::SUCCESS;
+    }
+    match abrir_janela() {
+        Ok(codigo) => codigo,
+        Err(ex) => {
+            eprintln!("Erro: {ex}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Sem a janela compilada (`--no-default-features`), o comando sem argumentos mostra o uso.
+#[cfg(not(feature = "gui"))]
+fn sem_argumentos(_sem_elevar: bool) -> ExitCode {
+    eprintln!("{USO}");
+    ExitCode::from(2)
+}
+
+/// Abre a janela com as cinco páginas do Windows.
+#[cfg(feature = "gui")]
+fn abrir_janela() -> Result<ExitCode, Erro> {
+    let plataforma = dp_janela::windows::PlataformaWindows::novo()?;
+    dp_janela::abrir(Box::new(plataforma))
+        .map_err(|e| Erro::novo(format!("não consegui abrir a janela: {e}")))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn executar(args: &[String]) -> Result<ExitCode, Erro> {
@@ -78,7 +116,6 @@ fn executar(args: &[String]) -> Result<ExitCode, Erro> {
         return Ok(ExitCode::SUCCESS);
     }
     let Some(comando) = args.first().map(String::as_str) else {
-        // Sem argumentos (duplo clique): o Python abre a janela; a janela do Windows entra na etapa 7.
         eprintln!("{USO}");
         return Ok(ExitCode::from(2));
     };
