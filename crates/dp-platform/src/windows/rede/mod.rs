@@ -1008,6 +1008,9 @@ mod transporte {
             pedido: &Pedido,
             destino: Option<&std::path::Path>,
         ) -> Result<Resposta, Erro> {
+            // O `ureq` escolhe Rustls por padrão, mas o app compila só a `native-tls` (SChannel,
+            // que usa a loja de certificados do Windows). Sem dizer o provedor e as raízes, o
+            // `ureq` entra em `panic!` na primeira URL `https` — foi o que a integração pegou.
             let mut config = ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .max_redirects(0)
@@ -1019,7 +1022,13 @@ mod transporte {
                 .timeout_send_request(Some(pedido.timeout))
                 .timeout_send_body(Some(pedido.timeout))
                 .timeout_recv_response(Some(pedido.timeout))
-                .timeout_recv_body(Some(pedido.timeout));
+                .timeout_recv_body(Some(pedido.timeout))
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .provider(ureq::tls::TlsProvider::NativeTls)
+                        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                        .build(),
+                );
             if let Some(proxy) = &pedido.proxy {
                 let mut construtor = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
                     .host(&proxy.host)

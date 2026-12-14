@@ -98,36 +98,28 @@ jobs:
         if: always()
         run: cargo build --release -p driverprecision
 
-      - name: "Mesa3D (OpenGL por software: o runner não tem driver de vídeo)"
-        if: always()
-        shell: pwsh
-        run: |
-          # O windows-latest não tem OpenGL 3.3 (só o GDI Generic 1.1), e a janela usa glow.
-          # O Mesa3D llvmpipe roda no CPU e é colocado ao lado do .exe, como o próprio projeto
-          # recomenda para "per application deployment". Versão e hash fixos.
-          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
-          $sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
-          curl.exe -sSL -o mesa.7z $url
-          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLower() -ne $sha256) { throw "Mesa3D: o hash não confere" }
-          $sete = if (Test-Path "C:\Program Files\7-Zip\7z.exe") { "C:\Program Files\7-Zip\7z.exe" } else { "7z" }
-          & $sete x mesa.7z -omesa -y | Out-Null
-          foreach ($dll in "opengl32.dll", "libgallium_wgl.dll", "dxil.dll") {
-            $origem = "mesa\x64\$dll"
-            if (-not (Test-Path $origem)) { throw "Mesa3D: $origem não existe" }
-            Copy-Item $origem target\release\
-          }
-          Get-ChildItem target\release\*.dll | ForEach-Object Name
-
-      - name: O DriverPrecision.exe compilado abre a janela
+      - name: "O DriverPrecision.exe compilado abre a janela"
         if: always()
         shell: pwsh
         run: |
           $exe = "target\release\driverprecision.exe"
           if (-not (Test-Path $exe)) { throw "o .exe não foi compilado" }
           New-Item -ItemType Directory -Force $env:PRINTS | Out-Null
-          $env:GALLIUM_DRIVER = "llvmpipe"
-          $env:LIBGL_ALWAYS_SOFTWARE = "1"
-          $p = Start-Process $exe -PassThru
+          # O manifesto embutido vai para o log: se o Windows recusar o .exe, dá para ver o que
+          # está lá sem baixar o artefato.
+          $texto = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe))
+          $manifesto = [regex]::Match($texto, '(?s)<assembly.*?</assembly>')
+          if ($manifesto.Success) { Write-Host $manifesto.Value } else { Write-Host "manifesto: não encontrado no .exe" }
+          try {
+            $p = Start-Process $exe -PassThru
+          } catch {
+            Write-Host "o .exe não abriu: $_"
+            try {
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 33 } -MaxEvents 3 |
+                ForEach-Object { Write-Host $_.Message }
+            } catch { Write-Host "SideBySide: sem evento" }
+            throw "o .exe não abriu"
+          }
           Start-Sleep 25
           $vivos = Get-Process driverprecision -ErrorAction SilentlyContinue
           $titulos = $vivos | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle
