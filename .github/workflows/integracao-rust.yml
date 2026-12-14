@@ -1,0 +1,151 @@
+name: Integração em Windows real (Rust)
+
+# Testa o port do Windows numa máquina descartável do GitHub Actions: aplica e desfaz cada ajuste,
+# instala os componentes de jogos, roda a verificação de drivers, consulta Lenovo/Dell/HP, baixa
+# pacotes reais, roda o diagnóstico e os reparos da Saúde e abre o DriverPrecision.exe compilado.
+#
+# É o `tests/integracao_windows.py` reescrito em Rust (`crates/dp-platform/tests/integracao_windows.rs`).
+# Só roda no `main` e, num pull request, quando a etiqueta `integracao` é colocada — porque altera o
+# sistema e leva mais de uma hora. O Release (Windows, Rust) só publica um commit depois que este
+# workflow e o CI passam nele (ver release-windows-rust.yml).
+on:
+  push:
+    branches: [main]
+    paths:
+      [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "assets/**",
+        ".github/workflows/integracao-rust.yml",
+        ".github/workflows/release-windows-rust.yml",
+      ]
+  pull_request:
+    types: [labeled]
+    paths:
+      [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "assets/**",
+        ".github/workflows/integracao-rust.yml",
+        ".github/workflows/release-windows-rust.yml",
+      ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Actions fixadas por commit (mesmo padrão dos outros CI).
+#   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/upload-artifact v7  cf430e030ddbb5b0abf93d22962f4752f3646cd9
+#
+# Os testes são `#[ignore]` no código (o `cargo test` comum não altera a máquina); aqui eles rodam
+# com `-- --ignored --test-threads=1`, um grupo por passo, como o teste do Python.
+jobs:
+  integracao:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'integracao'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      PRINTS: ${{ github.workspace }}\prints
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - run: rustc --version && cargo --version
+
+      - name: Otimização (aplicar e desfazer no registro real)
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture otimiza
+      - name: Links oficiais e assinaturas
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture links
+      - name: Componentes de jogos (instalação real)
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture jogos
+      - name: Catálogos Lenovo, Dell e HP
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture oem
+      - name: Drivers (verificação real)
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture drivers
+      - name: Peças (fabricante certo e só estável, Catálogo ao vivo)
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture pecas
+      - name: NVIDIA (site oficial ao vivo, download e assinatura)
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture nvidia
+      - name: AMD (site oficial ao vivo)
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture amd
+      - name: Sondagem dos sites oficiais dos fabricantes
+        if: always()
+        run: cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture sites
+      - name: Saúde do PC (diagnóstico e reparos reais)
+        if: always()
+        shell: pwsh
+        run: |
+          # chkdsk, SFC e DISM levam ~40 min: só quando o código da Saúde do PC mudou
+          $mudou = git diff --name-only HEAD~1 HEAD 2>$null
+          if (-not $? -or ($mudou -match 'saude')) { $env:REPAROS_LONGOS = '1' }
+          cargo test -p dp-platform --test integracao_windows -- --ignored --test-threads=1 --nocapture saude
+
+      - name: Compilar o .exe (release, com a janela)
+        if: always()
+        run: cargo build --release -p driverprecision
+
+      - name: "Mesa3D (OpenGL por software: o runner não tem driver de vídeo)"
+        if: always()
+        shell: pwsh
+        run: |
+          # O windows-latest não tem OpenGL 3.3 (só o GDI Generic 1.1), e a janela usa glow.
+          # O Mesa3D llvmpipe roda no CPU e é colocado ao lado do .exe, como o próprio projeto
+          # recomenda para "per application deployment". Versão e hash fixos.
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
+          $sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
+          curl.exe -sSL -o mesa.7z $url
+          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLower() -ne $sha256) { throw "Mesa3D: o hash não confere" }
+          $sete = if (Test-Path "C:\Program Files\7-Zip\7z.exe") { "C:\Program Files\7-Zip\7z.exe" } else { "7z" }
+          & $sete x mesa.7z -omesa -y | Out-Null
+          foreach ($dll in "opengl32.dll", "libgallium_wgl.dll", "dxil.dll") {
+            $origem = "mesa\x64\$dll"
+            if (-not (Test-Path $origem)) { throw "Mesa3D: $origem não existe" }
+            Copy-Item $origem target\release\
+          }
+          Get-ChildItem target\release\*.dll | ForEach-Object Name
+
+      - name: O DriverPrecision.exe compilado abre a janela
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = "target\release\driverprecision.exe"
+          if (-not (Test-Path $exe)) { throw "o .exe não foi compilado" }
+          New-Item -ItemType Directory -Force $env:PRINTS | Out-Null
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $env:LIBGL_ALWAYS_SOFTWARE = "1"
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 25
+          $vivos = Get-Process driverprecision -ErrorAction SilentlyContinue
+          $titulos = $vivos | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle
+          Write-Host "processos: $($vivos.Count) | janela: $titulos"
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$env:PRINTS\exe.png")
+            $g.Dispose(); $bmp.Dispose()
+          } catch { Write-Host "print da tela: $_" }
+          $vivos | Stop-Process -Force
+          if (-not ($titulos -match 'DriverPrecision')) { throw "o .exe não abriu a janela" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: prints-rust-${{ matrix.os }}
+          path: prints

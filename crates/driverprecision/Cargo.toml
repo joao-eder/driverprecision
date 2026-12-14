@@ -22,3 +22,7 @@ dp-core = { workspace = true }
 dp-platform = { workspace = true }
 dp-janela = { workspace = true, optional = true }
 serde_json = { workspace = true }
+
+# O ícone, a versão e o manifesto do .exe do Windows (só o build script do Windows usa).
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

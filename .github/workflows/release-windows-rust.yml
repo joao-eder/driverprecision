@@ -1,0 +1,146 @@
+name: Release (Windows, Rust)
+
+# Publica o DriverPrecision.exe do port em Rust numa release própria ("windows-vX.Y.Z"),
+# separada da release do app em Python (que segue o VERSION do programa e continua sendo a
+# versão publicada do Windows).
+#
+# Mesma disciplina da Release principal: só publica um commit em que o CI "Rust (Windows)" e a
+# "Integração em Windows real (Rust)" terminaram com sucesso; se a release da versão já existe,
+# não publica de novo. Enviar a tag windows-vX.Y.Z na mão também funciona.
+on:
+  push:
+    tags: ["windows-v*.*.*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-windows-rust
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+# Actions fixadas por commit (a tag é móvel, o hash não). Mesmo hash dos outros workflows.
+#   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
+#
+# A versão publicada é a do pacote `driverprecision` (lida por nome, não "a primeira da lista").
+# O pacote é o mesmo dos dois sistemas; o .exe sai de `cargo build --release -p driverprecision`
+# (com a janela) e é renomeado para `DriverPrecision.exe`, como o .exe do Python.
+jobs:
+  exe:
+    name: Compila e publica o DriverPrecision.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Versão a publicar
+        id: v
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $v = ($meta.packages | Where-Object { $_.name -eq "driverprecision" }).version
+          $tag = "windows-v$v"
+          if ("${{ github.ref_type }}" -eq "tag" -and $tag -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} difere da versão do Cargo.toml ($v)"
+          }
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          $publicar = if ($LASTEXITCODE -eq 0) { "nao" } else { "sim" }
+          $global:LASTEXITCODE = 0
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "publicar=$publicar" >> $env:GITHUB_OUTPUT
+          Write-Host "Cargo.toml $v -> release $tag: publicar=$publicar"
+
+      - name: "Portão: CI e Integração aprovados neste commit"
+        if: steps.v.outputs.publicar == 'sim'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Ao contrário das releases por tag das versões antigas, aqui o portão exige os dois
+          # workflows verdes NESTE commit (sem caminhar ancestrais): a tag é criada na mão, depois
+          # do merge, e um .exe novo não pode sair de um commit cujo código não foi integrado.
+          # Se o CI ainda estiver rodando, tenta por até 3 minutos antes de negar.
+          foreach ($wf in "rust-windows.yml", "integracao-rust.yml") {
+            $aprovado = "false"
+            foreach ($t in 1..6) {
+              # `gh run list --commit` devolve vazio até para commits com run verde (observado
+              # neste repositório); filtramos o headSha das últimas 30 runs localmente.
+              $jq = '[.[] | select(.headSha == "{0}" and .conclusion == "success")] | length > 0' -f "${{ github.sha }}"
+              $n = gh run list --repo "${{ github.repository }}" --workflow $wf --limit 30 --json conclusion,headSha --jq $jq
+              if ($LASTEXITCODE -eq 0 -and "$n".Trim() -eq "true") { $aprovado = "true"; break }
+              Write-Host "tentativa $t: $wf sem run verde neste commit; aguardando 30s..."
+              Start-Sleep -Seconds 30
+            }
+            if ("$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit ${{ github.sha }}: nada é publicado" }
+            Write-Host "${wf}: CI aprovado neste commit"
+          }
+
+      - name: Testes
+        if: steps.v.outputs.publicar == 'sim'
+        run: cargo test -p dp-core -p dp-platform -p dp-janela
+
+      - name: Compilar (release, com a janela)
+        if: steps.v.outputs.publicar == 'sim'
+        run: cargo build --release -p driverprecision
+
+      - name: Montar o .exe e o SHA256SUMS
+        if: steps.v.outputs.publicar == 'sim'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target\release\driverprecision.exe out\DriverPrecision.exe
+          Get-ChildItem out -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii out\SHA256SUMS.txt
+          Get-Content out\SHA256SUMS.txt
+
+      - name: Notas da versão (do CHANGELOG)
+        if: steps.v.outputs.publicar == 'sim'
+        shell: pwsh
+        run: |
+          $v = "${{ steps.v.outputs.tag }}".Replace("windows-v", "")
+          # As mudanças do Windows em Rust vêm das linhas marcadas "(windows-vX.Y.Z)" no CHANGELOG.
+          $linhas = Select-String -Path CHANGELOG.md -Pattern "(windows-v$v)" -SimpleMatch
+          $mudancas = if ($linhas) {
+            ($linhas | ForEach-Object { "- " + $_.Line.Trim() }) -join "`r`n"
+          } else {
+            "- Sem entradas no CHANGELOG para a versão $v."
+          }
+          $texto = @(
+            "## DriverPrecision para Windows — versão $v (Rust)",
+            "",
+            "O app do Windows reescrito em Rust, com as cinco páginas do original — **Drivers, Jogos, Otimização, Escritório e Saúde** —, a mesma regra de download (HTTPS, hash e assinatura antes de executar), o desfazer transacional dos 52 ajustes e os 7 reparos da Saúde.",
+            "",
+            "Esta é a versão do **port em Rust**, para validação em uso. A versão publicada do Windows continua sendo a do app em Python (releases ``vX.Y.Z``); as duas têm o mesmo comportamento, e a em Python não foi alterada.",
+            "",
+            "### Download",
+            "",
+            "- **DriverPrecision.exe** — dois cliques, aceite o aviso do Windows (o .exe não tem assinatura de código) e use o app como sempre.",
+            "- **SHA256SUMS.txt** — confira com ``Get-FileHash .\DriverPrecision.exe``.",
+            "",
+            "### O que mudou nesta versão",
+            "",
+            $mudancas,
+            "",
+            "> Compilado por este workflow, só depois de o CI e a integração em Windows real passarem neste mesmo commit.",
+            "",
+            "### O que ainda não foi validado",
+            "",
+            "Nada do port foi usado num PC do mantenedor: a janela, o UAC, a leitura das fontes, o download/instalação, os ajustes e os reparos reais passaram pela integração do GitHub Actions, não por uma máquina de uso. Se algo falhar, o botão **Detalhes** mostra a mensagem.",
+            "",
+            "> Esta release é marcada como prévia (pré-release): a versão estável do Windows continua sendo a do app em Python."
+          )
+          $texto | Set-Content -Encoding utf8 notas.md
+          Get-Content notas.md
+
+      - name: Publicar release
+        if: steps.v.outputs.publicar == 'sim'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $versao = "${{ steps.v.outputs.tag }}".Replace("windows-v", "")
+          gh release create "${{ steps.v.outputs.tag }}" out\DriverPrecision.exe out\SHA256SUMS.txt `
+            --target "${{ github.sha }}" --title "DriverPrecision para Windows $versao (Rust)" `
+            --notes-file notas.md --prerelease
