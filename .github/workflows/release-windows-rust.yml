@@ -70,7 +70,7 @@ jobs:
               $jq = '[.[] | select(.headSha == "{0}" and .conclusion == "success")] | length > 0' -f "${{ github.sha }}"
               $n = gh run list --repo "${{ github.repository }}" --workflow $wf --limit 30 --json conclusion,headSha --jq $jq
               if ($LASTEXITCODE -eq 0 -and "$n".Trim() -eq "true") { $aprovado = "true"; break }
-              Write-Host "tentativa $t: $wf sem run verde neste commit; aguardando 30s..."
+              Write-Host "tentativa ${t}: $wf sem run verde neste commit; aguardando 30s..."
               Start-Sleep -Seconds 30
             }
             if ("$aprovado".Trim() -ne "true") { throw "$wf não terminou com sucesso no commit ${{ github.sha }}: nada é publicado" }
