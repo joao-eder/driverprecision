@@ -1,6 +1,6 @@
 [package]
 name = "driverprecision"
-description = "DriverPrecision para Linux"
+description = "DriverPrecision para Linux e Windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,17 +13,12 @@ path = "src/main.rs"
 
 [features]
 default = ["gui"]
-# a janela precisa das libs de desenvolvimento do X11/Wayland; `--no-default-features` compila só o CLI
-gui = ["dep:eframe", "dep:image"]
-
-[dev-dependencies]
-# o mesmo fornecedor de fontes do sistema que o eframe liga na janela de verdade (teste de glifos)
-egui_system_font_provider = "0.38"
+# a janela precisa das libs de desenvolvimento do X11/Wayland no Linux; `--no-default-features`
+# compila só o CLI
+gui = ["dep:dp-janela"]
 
 [dependencies]
 dp-core = { workspace = true }
 dp-platform = { workspace = true }
+dp-janela = { workspace = true, optional = true }
 serde_json = { workspace = true }
-eframe = { version = "0.38", optional = true }
-image = { workspace = true, optional = true }
-

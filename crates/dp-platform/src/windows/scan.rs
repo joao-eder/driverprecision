@@ -209,14 +209,23 @@ fn opt<T: std::fmt::Display>(v: Option<T>) -> String {
 
 /// `os.startfile(rel)`: abre o relatório no navegador padrão, sem passar por shell.
 pub fn abrir_relatorio(caminho: &Path) {
+    abrir_com_o_windows(&caminho.to_string_lossy());
+}
+
+/// `webbrowser.open(url)`: abre um endereço no navegador padrão, sem passar por shell.
+pub fn abrir_url(url: &str) {
+    abrir_com_o_windows(url);
+}
+
+fn abrir_com_o_windows(alvo: &str) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
         let operacao = wide("open");
-        let arquivo = wide(&caminho.to_string_lossy());
+        let arquivo = wide(alvo);
         // SAFETY: as strings ficam vivas até a chamada terminar; o resto é nulo, como o
-        // `os.startfile` (que usa a associação padrão do arquivo).
+        // `os.startfile`/`webbrowser.open` (que usam a associação padrão do sistema).
         unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
@@ -230,7 +239,7 @@ pub fn abrir_relatorio(caminho: &Path) {
     }
     #[cfg(not(windows))]
     {
-        let _ = caminho;
+        let _ = alvo;
     }
 }
 

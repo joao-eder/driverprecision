@@ -15,12 +15,12 @@ permissions:
 # instalado no runner.
 #   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
 #
-# Até a etapa 6 do port, o binário do Windows é a linha de comando (`scan`, `auto`, `baixar`,
-# `instalar`), compilada sem a janela do Linux (`--no-default-features`). Quando a etapa 7 portar
-# a janela, o binário entra aqui com as features padrão.
+# Desde a etapa 7, o binário do Windows é a janela (`dp-janela`), com as features padrão, e a
+# linha de comando (`scan`, `auto`, `baixar`, `instalar`) continua compilando sem ela
+# (`--no-default-features`).
 jobs:
   rust-windows:
-    name: fmt, clippy e testes da base do Windows
+    name: fmt, clippy e testes da janela e da base do Windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -28,10 +28,10 @@ jobs:
       - name: Formatação
         run: cargo fmt --check
       - name: Clippy (avisos são erros)
-        run: cargo clippy --all-targets -p dp-core -p dp-platform -- -D warnings
-      - name: Clippy da linha de comando do Windows (avisos são erros)
+        run: cargo clippy --all-targets -p dp-core -p dp-platform -p dp-janela -p driverprecision -- -D warnings
+      - name: Clippy só da linha de comando (sem a janela; avisos são erros)
         run: cargo clippy --all-targets -p driverprecision --no-default-features -- -D warnings
       - name: Testes
-        run: cargo test -p dp-core -p dp-platform
+        run: cargo test -p dp-core -p dp-platform -p dp-janela
       - name: Testes da linha de comando do Windows
         run: cargo test -p driverprecision --no-default-features

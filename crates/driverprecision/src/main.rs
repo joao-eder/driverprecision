@@ -6,9 +6,6 @@
 
 use std::process::ExitCode;
 
-#[cfg(all(feature = "gui", target_os = "linux"))]
-mod gui;
-
 #[cfg(target_os = "linux")]
 mod linux;
 

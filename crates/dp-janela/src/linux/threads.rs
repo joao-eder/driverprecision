@@ -1,6 +1,6 @@
-//! As threads da janela: a leitura de cada página, a chamada ao binário privilegiado por `pkexec`
-//! e os ajustes da sessão do usuário. A janela só manda um [`Trabalho`] e recebe o fim por canal;
-//! a saída dos programas chega linha a linha pelo mesmo canal do log da janela "Detalhes".
+//! As leituras e as execuções da plataforma Linux: a leitura de cada página, a chamada ao binário
+//! privilegiado por `pkexec` e os ajustes da sessão do usuário. A janela chama `ler` e as etapas
+//! executam estas funções; a saída dos programas chega linha a linha pelo canal do log.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -15,104 +15,16 @@ use dp_platform::linux::{
 };
 use dp_platform::{Fonte, FonteReal};
 
+use crate::log::{Fim, LinhaLog};
+use crate::Pagina;
+
 use super::pedidos::{Dados, EstadoSessao};
-use super::{Pagina, PRIV};
 
-/// O que a janela pede a quem roda os trabalhos. O programa real abre uma thread para cada; os
-/// testes só anotam o pedido e devolvem o fim que quiserem.
-pub(super) enum Trabalho {
-    /// Ler a página (sem senha).
-    Ler(Pagina, Sender<Dados>),
-    /// Rodar o binário privilegiado por `pkexec`; o número é quantos itens a chamada cobre.
-    Senha(Vec<String>, usize, Sender<Fim>),
-    /// Aplicar (`desfazer == false`) ou desfazer ajustes da sessão do usuário, sem senha.
-    Sessao(Vec<Ajuste>, bool, Sender<Fim>),
-}
-
-/// Quem roda os trabalhos. O programa real abre threads; os testes só anotam os pedidos.
-pub(super) type Lancador = Box<dyn FnMut(Trabalho) + Send>;
-
-/// Uma linha da janela "Detalhes".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LinhaLog {
-    /// Se veio do stderr (erros e avisos dos programas).
-    pub erro: bool,
-    pub texto: String,
-}
-
-impl LinhaLog {
-    pub(super) fn texto(texto: impl Into<String>) -> Self {
-        LinhaLog {
-            erro: false,
-            texto: texto.into(),
-        }
-    }
-
-    pub(super) fn erro(texto: impl Into<String>) -> Self {
-        LinhaLog {
-            erro: true,
-            texto: texto.into(),
-        }
-    }
-}
-
-/// O resultado de uma etapa (uma chamada ao helper ou um lote da sessão).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Fim {
-    pub ok: bool,
-    /// Quantos itens a etapa mudou.
-    pub feitos: usize,
-    /// Quantos não precisaram (já estavam como o app deixaria, ou não tinham sido aplicados).
-    pub ignorados: usize,
-    /// O que aconteceu de errado (vazio quando deu certo).
-    pub msg: String,
-}
-
-impl Fim {
-    pub(super) fn ok(feitos: usize, ignorados: usize) -> Self {
-        Fim {
-            ok: true,
-            feitos,
-            ignorados,
-            msg: String::new(),
-        }
-    }
-
-    pub(super) fn erro(msg: impl Into<String>) -> Self {
-        Fim {
-            ok: false,
-            feitos: 0,
-            ignorados: 0,
-            msg: msg.into(),
-        }
-    }
-}
-
-/// O lançador do programa real: uma thread por trabalho, e um pedido de redesenho no fim (a janela
-/// só redesenha por evento; sem isto ela só veria o fim no próximo movimento do mouse).
-pub(super) fn lancar_real(ctx: eframe::egui::Context, log: Sender<LinhaLog>) -> Lancador {
-    Box::new(move |trabalho: Trabalho| {
-        let ctx = ctx.clone();
-        let log = log.clone();
-        std::thread::spawn(move || {
-            match trabalho {
-                Trabalho::Ler(pagina, tx) => {
-                    let _ = tx.send(ler(pagina));
-                }
-                Trabalho::Senha(args, itens, tx) => {
-                    let _ = tx.send(rodar_com_senha(&args, itens, &log));
-                }
-                Trabalho::Sessao(ajustes, desfazer, tx) => {
-                    let _ = tx.send(rodar_sessao(&ajustes, desfazer, &log));
-                }
-            }
-            ctx.request_repaint();
-        });
-    })
-}
+/// Caminho do binário privilegiado (instalado pelo .deb; a política de polkit trata dele).
+pub(super) const PRIV: &str = "/usr/bin/driverprecision-priv";
 
 /// Lê uma página (somente leitura).
-pub(super) fn ler(pagina: Pagina) -> Dados {
+pub(crate) fn ler(pagina: Pagina) -> Dados {
     match pagina {
         Pagina::Saude => Dados::Saude(SaudeLinux::nova(FonteReal).relatorio()),
         Pagina::Drivers => Dados::Drivers(DadosDrivers::coletar(&FonteReal)),
@@ -137,12 +49,13 @@ pub(super) fn ler(pagina: Pagina) -> Dados {
             };
             Dados::Otimiza(pagina_ot, EstadoSessao { registro, erro })
         }
+        Pagina::Escritorio => unreachable!("o Linux não tem a página Escritório"),
     }
 }
 
 /// Roda o binário privilegiado por `pkexec`, mandando cada linha da saída para `log`. O código de
 /// saída vale para a chamada inteira; por isso os itens só contam como feitos se ela deu certo.
-pub(super) fn rodar_com_senha(args: &[String], itens: usize, log: &Sender<LinhaLog>) -> Fim {
+pub(crate) fn rodar_com_senha(args: &[String], itens: usize, log: &Sender<LinhaLog>) -> Fim {
     let _ = log.send(LinhaLog::texto(format!(
         "─ pkexec {PRIV} {}",
         args.join(" ")
@@ -181,7 +94,7 @@ const CAUDA: usize = 30;
 
 /// Se a saída termina em "nada para desfazer" (o aviso do helper quando o desfazer filtrado não
 /// tinha nada registrado para devolver).
-pub(super) fn saida_vazia(cauda: &str) -> bool {
+pub(crate) fn saida_vazia(cauda: &str) -> bool {
     cauda
         .lines()
         .any(|linha| linha.trim() == "nada para desfazer")
@@ -190,7 +103,7 @@ pub(super) fn saida_vazia(cauda: &str) -> bool {
 /// O que dizer quando o helper terminou com erro: se a pessoa cancelou a senha, é isso; senão, o
 /// código de saída e a última linha do erro (o polkit e o helper escrevem lá). O aviso de senha
 /// cancelada é procurado nas últimas linhas, porque o polkit ainda escreve outras depois dele.
-pub(super) fn motivo_da_falha(cauda_erro: &str, codigo: i32) -> String {
+pub(crate) fn motivo_da_falha(cauda_erro: &str, codigo: i32) -> String {
     let texto = cauda_erro.to_lowercase();
     if [
         "dismissed",
@@ -254,7 +167,7 @@ fn ler_linhas<R: Read + Send + 'static>(
 
 /// Aplica ou desfaz ajustes da sessão do usuário (preferências do GNOME, sem senha), um de cada
 /// vez; um que falha não impede os outros, e a mensagem do fim diz quais ficaram para depois.
-pub(super) fn rodar_sessao(ajustes: &[Ajuste], desfazer: bool, log: &Sender<LinhaLog>) -> Fim {
+pub(crate) fn rodar_sessao(ajustes: &[Ajuste], desfazer: bool, log: &Sender<LinhaLog>) -> Fim {
     let mut fim = Fim::ok(0, 0);
     let mut falharam: Vec<&str> = Vec::new();
     if !sessao_grafica() {

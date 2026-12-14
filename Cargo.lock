@@ -848,6 +848,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dp-janela"
+version = "0.4.0"
+dependencies = [
+ "dp-core",
+ "dp-platform",
+ "eframe",
+ "egui_system_font_provider",
+ "image",
+ "regex",
+]
+
+[[package]]
 name = "dp-platform"
 version = "0.4.0"
 dependencies = [
@@ -885,10 +897,8 @@ name = "driverprecision"
 version = "0.4.0"
 dependencies = [
  "dp-core",
+ "dp-janela",
  "dp-platform",
- "eframe",
- "egui_system_font_provider",
- "image",
  "serde_json",
 ]
 

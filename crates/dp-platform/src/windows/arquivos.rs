@@ -147,6 +147,43 @@ pub fn is_admin() -> bool {
     false
 }
 
+/// `_elevar_se_preciso` do original: reabre o próprio programa como administrador (com
+/// `--sem-elevar`) e diz se o UAC aceitou. `false` também quando a pessoa recusou — aí o app
+/// segue sem administrador e só verifica.
+#[cfg(windows)]
+pub fn reabrir_como_admin() -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let pasta = std::env::current_dir().unwrap_or_default();
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let operacao = wide("runas");
+    let arquivo = wide(&exe.to_string_lossy());
+    let parametros = wide("--sem-elevar");
+    let diretorio = wide(&pasta.to_string_lossy());
+    // SAFETY: as strings ficam vivas até a chamada terminar; o resto é nulo. O retorno <= 32
+    // significa que o Shell não abriu o processo (UAC recusado, por exemplo).
+    let resultado = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operacao.as_ptr(),
+            arquivo.as_ptr(),
+            parametros.as_ptr(),
+            diretorio.as_ptr(),
+            1,
+        )
+    };
+    resultado as isize > 32
+}
+
+/// Fora do Windows não há UAC: nunca reabre.
+#[cfg(not(windows))]
+pub fn reabrir_como_admin() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

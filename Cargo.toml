@@ -12,6 +12,7 @@ repository = "https://github.com/joao-eder/driverprecision"
 [workspace.dependencies]
 dp-core = { path = "crates/dp-core" }
 dp-platform = { path = "crates/dp-platform" }
+dp-janela = { path = "crates/dp-janela" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"

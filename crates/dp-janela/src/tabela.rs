@@ -11,14 +11,15 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2,
 };
 
-use super::{APAGADO, AZUL, AZUL_ESCURO, CARTAO, CARTAO_2, SUAVE};
+use crate::Celula;
+use crate::{APAGADO, AZUL, AZUL_ESCURO, CARTAO, CARTAO_2, SUAVE};
 
 /// Largura da coluna das caixinhas.
-pub(super) const LARGURA_CAIXA: f32 = 36.0;
+pub(crate) const LARGURA_CAIXA: f32 = 36.0;
 
 /// O texto das colunas (cabeçalho e proporção de cada uma).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Grade {
+pub struct Grade {
     /// Os títulos do cabeçalho. `""` na primeira posição é a coluna das caixinhas.
     pub cabecalhos: &'static [&'static str],
     /// Quanto da largura que sobra cada coluna depois da caixinha ocupa (não precisa somar 1).
@@ -54,30 +55,9 @@ impl Grade {
     }
 }
 
-/// O texto de uma célula e a cor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Celula {
-    pub texto: String,
-    pub cor: Color32,
-}
-
-impl Celula {
-    pub(super) fn nova(texto: impl Into<String>, cor: Color32) -> Self {
-        Celula {
-            texto: texto.into(),
-            cor,
-        }
-    }
-
-    /// Célula vazia (a da coluna das caixinhas).
-    pub(super) fn vazia() -> Self {
-        Self::nova("", Color32::TRANSPARENT)
-    }
-}
-
 /// O texto se ele cabe em `largura`; senão, o começo dele com "…" no fim (o egui não corta texto
 /// por conta própria, e sem isto o texto de uma coluna invadiria a seguinte).
-pub(super) fn texto_cortado(ui: &Ui, texto: &str, fonte: &FontId, largura: f32) -> String {
+pub(crate) fn texto_cortado(ui: &Ui, texto: &str, fonte: &FontId, largura: f32) -> String {
     let p = ui.painter();
     let mede = |t: &str| {
         p.layout_no_wrap(t.to_owned(), fonte.clone(), Color32::PLACEHOLDER)
@@ -108,7 +88,7 @@ pub(super) fn texto_cortado(ui: &Ui, texto: &str, fonte: &FontId, largura: f32) 
 }
 
 /// Um texto que ocupa exatamente `altura` (a tabela não salta quando o texto muda).
-pub(super) fn rotulo_fixo(
+pub(crate) fn rotulo_fixo(
     ui: &mut Ui,
     altura: f32,
     texto: &str,
@@ -132,7 +112,7 @@ pub(super) fn rotulo_fixo(
 }
 
 /// A linha do cabeçalho da tabela.
-pub(super) fn cabecalho(ui: &mut Ui, grade: &Grade, largura: f32, altura: f32) {
+pub(crate) fn cabecalho(ui: &mut Ui, grade: &Grade, largura: f32, altura: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(largura, altura), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::ZERO, CARTAO_2);
     let fonte = FontId::proportional(12.0);
@@ -156,7 +136,7 @@ pub(super) fn cabecalho(ui: &mut Ui, grade: &Grade, largura: f32, altura: f32) {
 /// Uma linha de item. `caixinha` é `Some(marcado)` quando a linha tem caixinha. O fundo é pintado
 /// antes do texto: selecionada em azul, e a que não está selecionada muda de cor sob o ponteiro.
 /// Devolve o retângulo e a resposta do clique (vale para a linha inteira).
-pub(super) fn linha(
+pub(crate) fn linha(
     ui: &mut Ui,
     grade: &Grade,
     largura: f32,
@@ -197,7 +177,7 @@ pub(super) fn linha(
 }
 
 /// O título de um grupo de linhas (não é clicável).
-pub(super) fn categoria(ui: &mut Ui, largura: f32, texto: &str) -> Rect {
+pub(crate) fn categoria(ui: &mut Ui, largura: f32, texto: &str) -> Rect {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(largura, 26.0), Sense::hover());
     ui.painter().rect_filled(
         rect,
@@ -247,7 +227,7 @@ fn celula_da(rect: Rect, x: f32, w: f32) -> Rect {
 }
 
 /// Botão do tema (fundo escuro, canto arredondado). Um botão desabilitado não devolve clique.
-pub(super) fn botao(ui: &mut Ui, texto: &str, fundo: Color32, ativo: bool) -> egui::Response {
+pub(crate) fn botao(ui: &mut Ui, texto: &str, fundo: Color32, ativo: bool) -> egui::Response {
     let b =
         egui::Button::new(RichText::new(texto).color(if ativo { Color32::WHITE } else { APAGADO }))
             .fill(fundo)
@@ -258,7 +238,7 @@ pub(super) fn botao(ui: &mut Ui, texto: &str, fundo: Color32, ativo: bool) -> eg
 }
 
 /// Botão do tema com a largura fixa (a grade de reparos, um botão do tamanho do outro).
-pub(super) fn botao_largura(
+pub(crate) fn botao_largura(
     ui: &mut Ui,
     texto: &str,
     largura: f32,
@@ -275,7 +255,7 @@ pub(super) fn botao_largura(
 }
 
 /// Botão azul do tema (a ação principal da página).
-pub(super) fn botao_azul(ui: &mut Ui, texto: &str, ativo: bool) -> egui::Response {
+pub(crate) fn botao_azul(ui: &mut Ui, texto: &str, ativo: bool) -> egui::Response {
     let b = egui::Button::new(RichText::new(texto).strong().size(14.0).color(if ativo {
         Color32::WHITE
     } else {
@@ -288,7 +268,7 @@ pub(super) fn botao_azul(ui: &mut Ui, texto: &str, ativo: bool) -> egui::Respons
 }
 
 /// Botão de texto (o da barra "Marcar todos"), que só é clicável no próprio texto.
-pub(super) fn botao_de_texto(ui: &mut Ui, texto: &str, ativo: bool) -> egui::Response {
+pub(crate) fn botao_de_texto(ui: &mut Ui, texto: &str, ativo: bool) -> egui::Response {
     ui.add_enabled(
         ativo,
         egui::Button::new(RichText::new(texto).size(12.5).color(if ativo {
