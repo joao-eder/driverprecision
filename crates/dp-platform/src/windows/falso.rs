@@ -252,6 +252,8 @@ pub struct SistemaFalso {
     tempos: Mutex<(f64, f64)>,
     dormidas: Mutex<Vec<u64>>,
     logs: Mutex<Vec<String>>,
+    ambiente: Mutex<HashMap<String, String>>,
+    pastas: Mutex<HashMap<PathBuf, Vec<String>>>,
 }
 
 impl Default for SistemaFalso {
@@ -272,6 +274,8 @@ impl SistemaFalso {
             tempos: Mutex::new((0.0, 0.0)),
             dormidas: Mutex::new(Vec::new()),
             logs: Mutex::new(Vec::new()),
+            ambiente: Mutex::new(HashMap::new()),
+            pastas: Mutex::new(HashMap::new()),
         }
     }
 
@@ -324,6 +328,30 @@ impl SistemaFalso {
     pub fn registro_falso(&self) -> &RegistroFalso {
         &self.registro
     }
+
+    /// Uma variável de ambiente do sistema falso.
+    pub fn definir_ambiente(&self, nome: &str, valor: &str) {
+        self.ambiente
+            .lock()
+            .expect("ambiente falso")
+            .insert(nome.to_string(), valor.to_string());
+    }
+
+    /// Um arquivo que existe no sistema falso (sem passar pela escrita atômica).
+    pub fn criar_arquivo(&self, caminho: impl AsRef<Path>) {
+        self.arquivos
+            .lock()
+            .expect("arquivos falsos")
+            .insert(caminho.as_ref().to_path_buf(), String::new());
+    }
+
+    /// As subpastas que [`Sistema::subpastas`] devolve.
+    pub fn definir_subpastas(&self, caminho: impl AsRef<Path>, nomes: &[&str]) {
+        self.pastas.lock().expect("pastas falsas").insert(
+            caminho.as_ref().to_path_buf(),
+            nomes.iter().map(|n| n.to_string()).collect(),
+        );
+    }
 }
 
 impl Sistema for SistemaFalso {
@@ -331,7 +359,12 @@ impl Sistema for SistemaFalso {
         &self.registro
     }
 
-    fn rodar(&self, programa: &Path, args: &[&str]) -> Result<Execucao, Erro> {
+    fn rodar_com(
+        &self,
+        programa: &Path,
+        args: &[&str],
+        _timeout: Duration,
+    ) -> Result<Execucao, Erro> {
         (self.comandos.lock().expect("comandos falsos"))(programa, args)
     }
 
@@ -382,6 +415,37 @@ impl Sistema for SistemaFalso {
             .lock()
             .expect("logs falsos")
             .push(mensagem.to_string());
+    }
+
+    fn ambiente(&self, nome: &str) -> Option<String> {
+        self.ambiente
+            .lock()
+            .expect("ambiente falso")
+            .get(nome)
+            .cloned()
+    }
+
+    fn existe(&self, caminho: &Path) -> bool {
+        self.arquivos
+            .lock()
+            .expect("arquivos falsos")
+            .contains_key(caminho)
+    }
+
+    fn subpastas(&self, caminho: &Path) -> Vec<String> {
+        self.pastas
+            .lock()
+            .expect("pastas falsas")
+            .get(caminho)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn sys32(&self) -> PathBuf {
+        let raiz = self
+            .ambiente("SystemRoot")
+            .unwrap_or_else(|| r"C:\Windows".to_string());
+        PathBuf::from(raiz).join("System32")
     }
 }
 
