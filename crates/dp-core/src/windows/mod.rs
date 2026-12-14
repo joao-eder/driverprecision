@@ -1,4 +1,4 @@
-//! Regras do Windows que não tocam no sistema: texto, registro, rede e drivers.
+//! Regras do Windows que não tocam no sistema: texto, registro, rede, drivers e a Otimização.
 //!
 //! O port do app do Windows ([D-25](https://github.com/joao-eder/driverprecision/blob/main/DECISIONS.md#d-25))
 //! separa o que é **decisão** do que é **leitura da máquina**: as regras puras ficam aqui, no
@@ -11,3 +11,5 @@
 //! [D-26]: https://github.com/joao-eder/driverprecision/blob/main/DECISIONS.md#d-26
 
 pub mod drivers;
+pub mod otimizacao;
+pub mod registro;

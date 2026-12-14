@@ -1,6 +1,6 @@
 # Estado do projeto
 
-Foto do DriverPrecision em **14/12/2026**, depois da etapa 3 do port do Windows para Rust, tirada do código, do histórico do Git, das execuções do GitHub Actions e de testes executados nessa data. Para quem vai continuar o trabalho, leia antes o [AI_HANDOFF.md](AI_HANDOFF.md).
+Foto do DriverPrecision em **14/12/2026**, depois da etapa 4 do port do Windows para Rust, tirada do código, do histórico do Git, das execuções do GitHub Actions e de testes executados nessa data. Para quem vai continuar o trabalho, leia antes o [AI_HANDOFF.md](AI_HANDOFF.md).
 
 - **[conferido]** = verificado em 14/12/2026 (ou na data indicada) no código, num comando ou num arquivo exportado do GitHub.
 - **[relatado]** = vem do [CHANGELOG](CHANGELOG.md), de um pull request ou do mantenedor; não foi reexecutado nessa data.
@@ -12,10 +12,10 @@ Foto do DriverPrecision em **14/12/2026**, depois da etapa 3 do port do Windows 
 |---|---|---|
 | Windows (Python/Tkinter) | **v1.6.1** (08/12/2026) | Completa, em produção. Correções de segurança e integridade da auditoria. **Não muda enquanto durar o port para Rust** ([D-25](DECISIONS.md#d-25)). |
 | Linux (Rust/egui) | **linux-v0.4.0** (11/12/2026; PR #20, `.deb` publicado baixado e conferido sem instalar) | O mantenedor testou a 0.3.0 e relatou **botões difíceis de clicar** e uma tela *Otimização* que "só verifica". A 0.4.0 refez a janela no modelo do app do Windows: caixinha por linha, *Instalar*/*Aplicar*, *Desfazer*, os 8 ajustes da *Otimização* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)). Em 11/12/2026 o mantenedor testou a 0.4.0 e aprovou a janela ("nessa você acertou") **[relatado]**, sem dizer o resultado de cada ação. **Nenhuma ação com senha ainda foi relatada como executada de verdade.** |
-| Windows (Rust) | — | **Em andamento.** Autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)). Etapa 1 de 8 no PR #23 (workspace do Cargo na raiz); **etapa 2 de 8 fechada em 14/12/2026** (PR #24): base da plataforma Windows em `crates/dp-platform/src/windows/` (registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch`, proxy/HTTP) atrás de traits com falsos ([D-26](DECISIONS.md#d-26)); **etapa 3 de 8 fechada em 14/12/2026**: as regras de driver no `dp-core` e as sete fontes (Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo) no `dp-platform`, atrás da trait `Acesso`, com paridade conferida por vetores diferenciais ([D-27](DECISIONS.md#d-27)). Sem teste em máquina Windows de uso ainda. As demais etapas estão em *Próximos objetivos*. |
+| Windows (Rust) | — | **Em andamento.** Autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)). Etapa 1 de 8 no PR #23 (workspace do Cargo na raiz); **etapa 2 de 8 fechada em 14/12/2026** (PR #24): base da plataforma Windows em `crates/dp-platform/src/windows/` (registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch`, proxy/HTTP) atrás de traits com falsos ([D-26](DECISIONS.md#d-26)); **etapa 3 de 8 fechada em 14/12/2026**: as regras de driver no `dp-core` e as sete fontes (Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo) no `dp-platform`, atrás da trait `Acesso`, com paridade conferida por vetores diferenciais ([D-27](DECISIONS.md#d-27)); **etapa 4 de 8 fechada em 14/12/2026**: os 52 ajustes e as regras puras no `dp-core` e o motor com backup write-ahead e a trava de operação no `dp-platform` ([D-28](DECISIONS.md#d-28)). Sem teste em máquina Windows de uso ainda. As demais etapas estão em *Próximos objetivos*. |
 | macOS | — | Não começou. |
 
-Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o port; o Linux tem a janela refeita (0.4.0), aprovada pelo mantenedor no teste, faltando a validação em uso de tudo que pede senha; o port do Windows para Rust está na etapa 3 de 8, com a base da plataforma, a rede, as regras de driver e as sete fontes prontas e testadas contra o Python.
+Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o port; o Linux tem a janela refeita (0.4.0), aprovada pelo mantenedor no teste, faltando a validação em uso de tudo que pede senha; o port do Windows para Rust está na etapa 4 de 8, com a base da plataforma, a rede, as regras de driver, as sete fontes e os 52 ajustes com motor e backup prontos e testados contra o Python.
 
 ## O que está pronto
 
@@ -50,6 +50,15 @@ Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o 
 - **63 testes novos** em relação à etapa 2: 32 no `dp-core` (31 das regras em `drivers.rs` + 1 diferencial de `avaliar`) e 31 nas fontes (4 de `id_match`/Catálogo, 6 de cenário e os sintéticos de cada fonte).
 - 261 testes no workspace; fmt e clippy `-D warnings` limpos no Linux e na compilação cruzada `x86_64-pc-windows-msvc`.
 
+**Windows em Rust (etapa 4)** **[conferido — 14/12/2026, Linux e Windows (`windows-latest`); não executado em máquina Windows de uso]**
+
+- `crates/dp-core/src/windows/otimizacao/catalogo.rs`: os **52 ajustes** como dados (34 na tela *Otimização* e 33 na *Escritório*, 16 nas duas, 1 só para desfazer), com risco, perfis, requisito de bateria, `reg`, `pc`/`pcs`, PowerShell, boot, hibernação, `guardar`/`depois` e `nao_desfaz`; o `verifica` da hibernação preservado.
+- `crates/dp-core/src/windows/otimizacao/mod.rs`: as regras puras — `por_id`, `do_perfil`, `ordem_cats`, `controlado_pela_ti`/`bloqueado`, a sonda de hibernação, `ps_ativo`, `bcd_ligado`, `Ambiente` e `Estado`. `Raiz`/`Valor` passaram de `dp-platform/src/windows/registro.rs` para `crates/dp-core/src/windows/registro.rs` e são reexportados.
+- `crates/dp-platform/src/windows/otimizacao/`: o `Motor` (backup write-ahead no formato do Python, `estado`, `aplicar`/`desfazer`, `original`, `mudancas`, `restaurar_original`, `listar`, `aplicados`, `aguardando_reinicio`), o backup (`Backup`/`Entrada`/`RegOriginal`/`EnergiaOriginal`) e a trait `Sistema` (`SistemaReal` só no Windows); `SistemaFalso` com registro em memória, comandos encomendados, arquivos em memória e relógio/dormidas injetáveis.
+- `crates/dp-platform/src/windows/trabalho.rs`: a trava de **uma operação por vez**, reentrante na mesma thread (os lotes da interface) e exclusiva entre threads.
+- **49 testes novos** em relação à etapa 3 (310 no workspace, 0 falhas), reescrevendo os contratos de `test_integridade.py` (backup transacional, corrupção, exclusividade), de `test_otimiza_jogos.py` (hibernação, energia em todos os planos, reinício, `_cmd` com stderr) e da Otimização de `test_escritorio_saude.py` (perfis, PowerShell, PC de empresa).
+- fmt e clippy `-D warnings` limpos no Linux e na compilação cruzada `x86_64-pc-windows-msvc`.
+
 **Infraestrutura** **[conferido — workflows e execuções, até 14/12/2026]**
 
 - Seis workflows: CI (qualidade + testes), Integração em Windows real, Rust (Linux), Rust (Windows), Release e Release (Linux).
@@ -71,7 +80,7 @@ Linux:
 
 Geral:
 
-- Port do Windows para Rust (etapa 2 de 8 fechada; faltam os motores, as páginas, os binários e a integração — etapas em *Próximos objetivos*); macOS.
+- Port do Windows para Rust (etapa 4 de 8 fechada; faltam Jogos, Saúde, download/instalação, a linha de comando, a janela e a integração — etapas em *Próximos objetivos*); macOS.
 - Validação em uso do Linux pelo mantenedor (a da 0.3.0 aconteceu e rendeu os problemas 10 e 11; a da 0.4.0 ainda não).
 
 ## Problemas conhecidos
@@ -138,6 +147,17 @@ Tudo abaixo foi **executado em 11/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 | Python do Windows intocado | `git diff --stat v1.6.1 -- '*.py' tests` vazio |
 | CI `Rust (Windows)` | verde no PR da etapa 3 (fmt, clippy e testes no `windows-latest`) |
 
+**Etapa 4 do port do Windows (14/12/2026, ramo `rust-otimizacao`)** **[conferido]**
+
+| Verificação | Resultado |
+|---|---|
+| `cargo test --workspace` | **310 testes, 0 falhas**: `dp-core` 54 (53 de unidade + 1 diferencial), `dp-platform` 184, `dp-priv` 43 e 28 da janela |
+| `cargo fmt --all -- --check` e `cargo clippy -p dp-core -p dp-platform --all-targets -- -D warnings` | sem diferença e sem aviso no Linux |
+| Clippy cruzado `x86_64-pc-windows-msvc` de `dp-core`/`dp-platform` | limpo (`RUSTUP_HOME=/tmp/opencode/rustup`, `CARGO_TARGET_DIR=/tmp/opencode/target-windows`) |
+| Contratos do Python reescritos | catálogo dos 52 ajustes, perfis, hibernação, energia, boot, reinício, backup write-ahead, corrupção e exclusividade, com o `SistemaFalso` |
+| Python do Windows intocado | `git diff --stat v1.6.1 -- '*.py' tests` vazio |
+| CI `Rust (Windows)` | verde no PR da etapa 4 (fmt, clippy e testes no `windows-latest`) |
+
 **Não executado** (não contar como validado):
 
 - `ruff`, `mypy`, `bandit`, `pip-audit` e cobertura — não estão instalados na máquina do teste; só rodaram no CI.
@@ -146,14 +166,15 @@ Tudo abaixo foi **executado em 11/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 - A janela nova no Wayland nativo, e com a tela acesa sendo usada por uma pessoa.
 - Instalar o `.deb` da 0.4.0 numa máquina (o da 0.3.0 está instalado na do mantenedor); só a montagem local foi conferida.
 - O CI do PR #21 (correção só de texto do workflow e da documentação) — rodou ao abrir o pull request.
-- **Nada do Rust em máquina Windows de uso** (as etapas 2 e 3 foram compiladas de forma cruzada no Linux e os testes rodaram no `windows-latest` do GitHub Actions, não nesta máquina nem num PC do mantenedor).
+- **Nada do Rust em máquina Windows de uso** (as etapas 2 a 4 foram compiladas de forma cruzada no Linux e os testes rodaram no `windows-latest` do GitHub Actions, não nesta máquina nem num PC do mantenedor).
+- **Os comandos reais dos ajustes** (`powercfg`, `bcdedit`, `manage-bde`, PowerShell e o registro do Windows): a etapa 4 foi exercitada só com o `SistemaFalso`. O backup e o formato JSON foram conferidos contra o Python 3.12.3, mas nenhum ajuste foi aplicado de verdade.
 - **As sete fontes contra os sites reais**: a etapa 3 foi exercitada só com respostas e XML sintéticos (`AcessoFalso`); nenhuma chamada de rede a Lenovo, Dell, HP, NVIDIA, AMD, Windows Update ou Catálogo foi feita nesta máquina.
 - Os testes diferenciais de proxy usam um `winreg` falso executando o fonte real do Python 3.12.3; nenhuma chamada ao registro do Windows de verdade.
 
 ## Repositório
 
-- A tag `linux-v0.3.0` aponta para `5717420` (PR #19); a 0.4.0 entrou pelo PR #20 (merge `38f6f20`) e a tag `linux-v0.4.0` foi criada pela execução de release nesse commit **[conferido]**. 21 tags (`v1.0.0`…`v1.6.1`, `linux-v0.2.0`…`linux-v0.4.0`); 24 pull requests, todos mergeados (o #21 corrigiu as crases do workflow de release, o #22 registrou a decisão do port e a contagem dos ajustes, o #23 levou o workspace do Cargo à raiz e o #24 fez a etapa 2 do port). **[conferido em 14/12/2026 com `gh pr list`]**
-- Branches remotas: 21, entre elas a `linux` (versão antiga em Python/Tkinter, não mesclada — [D-09](DECISIONS.md#d-09)) e a `rust-base-windows` (etapa 2, mergeada no #24). **[conferido]**
+- A tag `linux-v0.3.0` aponta para `5717420` (PR #19); a 0.4.0 entrou pelo PR #20 (merge `38f6f20`) e a tag `linux-v0.4.0` foi criada pela execução de release nesse commit **[conferido]**. 21 tags (`v1.0.0`…`v1.6.1`, `linux-v0.2.0`…`linux-v0.4.0`); 26 pull requests, todos mergeados (o #21 corrigiu as crases do workflow de release, o #22 registrou a decisão do port e a contagem dos ajustes, o #23 levou o workspace do Cargo à raiz, o #24 fez a etapa 2 do port, o #25 a etapa 3 e o #26 a etapa 4). **[conferido em 14/12/2026 com `gh pr list`]**
+- Branches remotas: 21, entre elas a `linux` (versão antiga em Python/Tkinter, não mesclada — [D-09](DECISIONS.md#d-09)) e a `rust-base-windows` (etapa 2, mergeada no #24); a `rust-drivers-core` (etapa 3) e a `rust-otimizacao` (etapa 4) podem ser apagadas depois do merge, se o mantenedor quiser. **[conferido]**
 - Sem stash, submódulo ou worktree em uso. **[conferido]**
 
 ## Próximos objetivos
@@ -168,7 +189,7 @@ Na ordem combinada com o mantenedor **[relatado]**:
    1. ~~Um workspace só, na raiz do repositório: `linux/crates/` passa a ser `crates/` (só mudança de caminho; o `.deb` do Linux continua montado por `linux/pacote.sh`).~~ **Feito em 11/12/2026** (PR #23): `Cargo.toml`, `Cargo.lock` e `crates/` na raiz; no código mudaram só o caminho da logo embutida (`include_bytes!`) e um comentário; os workflows do Rust rodam o cargo na raiz e a versão publicada é lida pelo nome do pacote `driverprecision`.
    2. ~~Base do Windows em `dp-platform`, atrás de traits (registro, comandos sem shell, arquivos atômicos, HTTP restrito), com implementação falsa para os testes — e o CI do Rust rodando também no Windows.~~ **Feito em 14/12/2026** (PR #24): `crates/dp-platform/src/windows/` com `Registro`, `Comandos`, `Arquivos` e `Transporte` (falsos em `falso.rs`), texto do Python, `urllib.parse`, `fnmatch` e proxy/HTTP; `serde` ficou só no alvo Linux e `libc::statvfs` também; clippy cruzado para `x86_64-pc-windows-msvc` limpo; CI `Rust (Windows)` verde no `windows-latest` ([D-26](DECISIONS.md#d-26)). **Não testado em máquina Windows de uso.**
    3. ~~Regras dos drivers em `dp-core` (Hardware ID, versões, classificação, fontes Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo da Microsoft), com os testes de `test_core`, `test_nvidia` e `test_amd` reescritos.~~ **Feito em 14/12/2026** (PR #25): `crates/dp-core/src/windows/drivers.rs` e as sete fontes em `crates/dp-platform/src/windows/fontes/` atrás da trait `Acesso`, com 2.214 + 908 vetores diferenciais e 6 cenários completos de fonte iguais ao Python 3.12.3 ([D-27](DECISIONS.md#d-27)). **Não testado contra os sites reais nem em máquina Windows de uso.**
-   4. Os 52 ajustes (catálogo e motor com backup transacional, bloqueio em PC de empresa, uma operação por vez), com os contratos de `test_integridade.py`, `test_otimiza_jogos.py` e `test_escritorio_saude.py` reescritos.
+   4. ~~Os 52 ajustes (catálogo e motor com backup transacional, bloqueio em PC de empresa, uma operação por vez), com os contratos de `test_integridade.py`, `test_otimiza_jogos.py` e `test_escritorio_saude.py` reescritos.~~ **Feito em 14/12/2026** (PR #26): catálogo e regras puras em `crates/dp-core/src/windows/otimizacao/`, motor com backup write-ahead e a trava de operação em `crates/dp-platform/src/windows/`, com 49 testes novos ([D-28](DECISIONS.md#d-28)). **Não testado em máquina Windows de uso nem com os comandos reais.**
    5. Jogos (23 componentes) e Saúde do PC (diagnóstico, avaliação e 7 reparos).
    6. Download (hash e assinatura), instalação, relatório e a linha de comando `scan`, `auto`, `baixar` e `instalar`.
    7. Janela: a da 0.4.0 do Linux vira biblioteca comum e passa a ter as cinco páginas do Windows.

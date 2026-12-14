@@ -20,7 +20,7 @@ O DriverPrecision existe hoje em **duas implementações no mesmo repositório**
 | Entrega | `DriverPrecision.exe` (PyInstaller) | `driverprecision_0.4.0-1_amd64.deb` |
 | Telas | Drivers, Jogos, Otimização, Escritório, Saúde do PC | Saúde do PC, Drivers e firmware, Jogos, Otimização (as quatro com caixinha, *Aplicar*/*Instalar*, *Desfazer* e confirmação) |
 
-As duas compartilham o visual (paleta, menu lateral, tabela com categorias) e os **princípios de segurança** (leitura livre, escrita com confirmação, original guardado antes de mudar, nenhum comando por shell), mas **não compartilham código**. A versão em Python é a que está em produção no Windows; a versão em Rust é a base da próxima versão nas três plataformas (Windows, Linux, macOS). O port do Windows para Rust começou em 11/12/2026 ([D-25](DECISIONS.md#d-25)); a base da plataforma Windows e as fontes de driver já estão no workspace, em `crates/dp-platform/src/windows/` e `crates/dp-core/src/windows/` (etapas 2 e 3, ver [3.5](#35-base-do-windows-em-rust-etapas-2-e-3)).
+As duas compartilham o visual (paleta, menu lateral, tabela com categorias) e os **princípios de segurança** (leitura livre, escrita com confirmação, original guardado antes de mudar, nenhum comando por shell), mas **não compartilham código**. A versão em Python é a que está em produção no Windows; a versão em Rust é a base da próxima versão nas três plataformas (Windows, Linux, macOS). O port do Windows para Rust começou em 11/12/2026 ([D-25](DECISIONS.md#d-25)); a base da plataforma Windows, as fontes de driver e os ajustes já estão no workspace, em `crates/dp-platform/src/windows/` e `crates/dp-core/src/windows/` (etapas 2 a 4, ver [3.5](#35-base-do-windows-em-rust-etapas-2-a-4)).
 
 ```
 repositório/
@@ -34,8 +34,8 @@ repositório/
 ├── tests/                        testes de unidade e a integração em Windows real
 ├── Cargo.toml, Cargo.lock        workspace do Rust (crates/, desde 11/12/2026)
 ├── crates/                       4 crates: dp-core, dp-platform, driverprecision e dp-priv
-│   ├── dp-core/src/windows/      regras do Windows, sem I/O (etapa 3; drivers.rs e mod.rs)
-│   └── dp-platform/src/windows/  base do port do Windows e as fontes de driver (etapas 2 e 3; também compila no Linux)
+│   ├── dp-core/src/windows/      regras do Windows, sem I/O (etapas 3 e 4; drivers.rs, registro.rs e otimizacao/)
+│   └── dp-platform/src/windows/  base do port, fontes de driver e motor dos ajustes (etapas 2 a 4; também compila no Linux)
 ├── linux/                        empacotamento do .deb e ferramentas do Linux
 │   └── pacote/                   .desktop e política do polkit que vão no .deb
 ├── docs/                         COMO-FUNCIONA.md e capturas de tela
@@ -194,14 +194,14 @@ Limites de cada ação nova (v0.3.0): `swappiness` só aceita 0 a 100 e é **rec
 - `linux/pacote.sh` monta o `.deb` só com `dpkg-deb`: `usr/bin/driverprecision`, `usr/bin/driverprecision-priv`, `.desktop`, ícones, política do polkit, README e licença. A versão vem do `Cargo.toml` (`cargo metadata`), então não diverge do código.
 - O `.deb` 0.4.0 declara dependência de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1`, `polkitd` e `procps` **[conferido em 11/12/2026, montagem local]**.
 
-### 3.5 Base do Windows em Rust (etapas 2 e 3) [conferido em 14/12/2026]
+### 3.5 Base do Windows em Rust (etapas 2 a 4) [conferido em 14/12/2026]
 
-O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda com a tela: `crates/dp-platform/src/windows/`, com as regras copiadas do Python 3.12.3 e o I/O real atrás de traits ([D-26](DECISIONS.md#d-26)). A etapa 3 acrescentou as **regras de driver** em `crates/dp-core/src/windows/drivers.rs` (sem I/O) e as **sete fontes** em `crates/dp-platform/src/windows/fontes/`, atrás da trait `Acesso` ([D-27](DECISIONS.md#d-27)).
+O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda com a tela: `crates/dp-platform/src/windows/`, com as regras copiadas do Python 3.12.3 e o I/O real atrás de traits ([D-26](DECISIONS.md#d-26)). A etapa 3 acrescentou as **regras de driver** em `crates/dp-core/src/windows/drivers.rs` (sem I/O) e as **sete fontes** em `crates/dp-platform/src/windows/fontes/`, atrás da trait `Acesso` ([D-27](DECISIONS.md#d-27)). A etapa 4 trouxe o **catálogo dos 52 ajustes e as regras de otimização** para `crates/dp-core/src/windows/otimizacao/` e o **motor com backup** para `crates/dp-platform/src/windows/otimizacao/`, com a trava de operação em `windows/trabalho.rs` ([D-28](DECISIONS.md#d-28)).
 
 | Módulo | O que tem | I/O real |
 |---|---|---|
 | `texto.rs` + `texto/tabelas.rs` | `repr` de `str`/`bytes`/lista, `strip`/`isspace` do Python, `unescape`, decodificação `utf-16le`/`cp850`/`base64`, normalização NFKC para a conferência do *netloc* | — |
-| `registro.rs` | `Raiz`, `Valor`, a trait `Registro` (`get`, `set`, `delete`, `subkeys`), `dados_do_valor`/`de_bytes` com os tipos do `winreg` | `RegistroReal` (`RegCreateKeyExW`/`RegQueryValueExW`/`RegDeleteValueW`, visão 64 bits) |
+| `registro.rs` | a trait `Registro` (`get`, `set`, `delete`, `subkeys`), `dados_do_valor`/`de_bytes` com os tipos do `winreg` e, desde a etapa 4, `Raiz`/`Valor` reexportados do `dp-core` | `RegistroReal` (`RegCreateKeyExW`/`RegQueryValueExW`/`RegDeleteValueW`, visão 64 bits) |
 | `comandos.rs` | `Opcoes`, `Execucao`, a trait `Comandos` (lista de argumentos, sem shell, timeout, ambiente filtrado) | `ComandosReal` (`CreateProcess` via `std::process`, sem janela) |
 | `arquivos.rs` | gravação atômica e leitura tolerante (o backup e o cache do app) | `ArquivosReal` |
 | `rede/url.rs` | `urllib.parse`: `urlsplit`/`urlparse` com `_splitnetloc`, `_checknetloc` e IPv6, `urljoin`, `quote`/`quote_latin1`/`unquote`, `url_valida` | — |
@@ -212,15 +212,23 @@ O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda c
 | `fontes/{lenovo,dell,hp}.rs` | catálogo por Machine Type, `CatalogPC.cab` por SKU e `platformList.cab`/referência por Platform ID | — (via `Acesso`) |
 | `fontes/{nvidia,amd,wu}.rs` | lista de séries/produtos e `AjaxDriverService`; `version.json` + detalhes WHQL; JSON do Windows Update | — (via `Acesso`) |
 | `fontes/catalogo.rs` | busca textual no Catálogo, detalhe com a lista oficial de Hardware IDs, `alvo_catalogo` e o limite de buscas | — (via `Acesso`) |
+| `../dp-core/.../otimizacao/catalogo.rs` | os 52 ajustes como dados (risco, perfis, `reg`, `pc`/`pcs`, PowerShell, boot, hibernação, `guardar`, `depois`, `nao_desfaz`) | — |
+| `../dp-core/.../otimizacao/mod.rs` | `por_id`, `do_perfil`, `ordem_cats`, `controlado_pela_ti`/`bloqueado`, sonda de hibernação, `ps_ativo`, `bcd_ligado`, `Ambiente`, `Estado` | — |
+| `otimizacao/mod.rs` | `Motor`: backup write-ahead, `estado`, `aplicar`/`desfazer`, `original`, `mudancas`, `restaurar_original`, `listar`, `aplicados`, `aguardando_reinicio` | `SistemaReal` (`powercfg`, `bcdedit`, `manage-bde`, registro, arquivos, relógio) |
+| `otimizacao/backup.rs` | o `otimizacao_backup.json` do Python: `Backup`, `Entrada`, `RegOriginal`, `EnergiaOriginal` | — |
+| `otimizacao/sistema.rs` | a trait `Sistema` (registro, comandos, arquivos, ambiente, bateria, hibernação, relógio, dormir, log) e o `SistemaFalso` | `SistemaReal` só no Windows |
+| `trabalho.rs` | `Trabalho` (uma operação por vez, reentrante na mesma thread, exclusiva entre threads), `trabalho_gui` | — |
 
 Regras de desenho:
 
 - **O módulo `windows` compila em qualquer sistema.** Só `RegistroReal`, `ComandosReal`, o `IsUserAnAdmin` real e o `TransporteReal` são `#[cfg(windows)]`; por isso as regras e os vetores rodam no CI do Linux e na máquina do mantenedor.
-- **A paridade vem do fonte, não da memória.** Os testes foram gerados contra o Python 3.12.3: 3.945 vetores de `urllib.parse`/`url_valida`, 31.500 de fuzz de URL, 15.000 de `fnmatch` e 4.173 de proxy/registro/`_parse_proxy` na etapa 2, mais 2.214 vetores do núcleo de drivers e 908 das fontes na etapa 3 — todos iguais. Os geradores ficam fora do repositório (o CI Python exige só os `.py` do app); a receita está no próprio teste.
+- **A paridade vem do fonte, não da memória.** Os testes foram gerados contra o Python 3.12.3: 3.945 vetores de `urllib.parse`/`url_valida`, 31.500 de fuzz de URL, 15.000 de `fnmatch` e 4.173 de proxy/registro/`_parse_proxy` na etapa 2, mais 2.214 vetores do núcleo de drivers e 908 das fontes na etapa 3, e os contratos de backup, exclusividade, otimização e escritório reescritos na etapa 4 — todos iguais. Os geradores ficam fora do repositório (o CI Python exige só os `.py` do app); a receita está no próprio teste.
 - **A versão e o `User-Agent`** vêm de `CARGO_PKG_VERSION` (`0.4.0`), não do `VERSION` do Python (`1.6.1`); o número da versão do Windows em Rust é decisão do mantenedor ([D-15](DECISIONS.md#d-15)).
 - **O mapa de ambiente chega em maiúsculas**, como o `os.environ` do Windows; o `std::env::vars` do Rust preserva a caixa, então quem monta o mapa precisa aplicar `upper` (o `getproxies_environment` do Python conta com isso).
 - **As fontes não decidem nada.** Elas só preenchem `Candidato`; quem escolhe é `avaliar` no `dp-core`, com os mesmos vetores no Windows e no Linux.
-- **O que ainda não existe:** os 52 ajustes, Jogos, Saúde, download/instalação, a linha de comando e a janela do Windows. Eles entram nas etapas 4 a 8.
+- **O backup é write-ahead.** A entrada do ajuste é gravada antes da primeira alteração e o arquivo só é apagado no fim; uma falha no meio deixa o backup íntegro para desfazer. É o mesmo contrato de `test_integridade.py`.
+- **Uma operação por vez.** `Trabalho` é reentrante na thread que já está aplicando (os lotes da interface) e recusa outra thread com a mensagem do Python.
+- **O que ainda não existe:** Jogos, Saúde, download/instalação, a linha de comando e a janela do Windows. Eles entram nas etapas 5 a 8.
 
 ## 4. Integração contínua e releases [conferido nos workflows]
 
