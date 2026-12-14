@@ -1172,9 +1172,26 @@ mod testes {
             "{}",
             lista[0].atual
         );
-        // TRIM de 4 dias atrás: em dia
-        assert_eq!(lista[1].estado, EstadoAjuste::Ativo);
-        assert_eq!(lista[1].atual, "último TRIM: 2026-12-07 08:17 (há 4 dias)");
+        // TRIM fixo em 2026-12-07: o estado depende de quantos dias passaram desde então, então o
+        // teste calcula o esperado com o relógio de agora (em vez de carimbar "4 dias" para sempre).
+        let dias = ((agora_unix() - unix_da_data_systemd(ULTIMO_TRIM).unwrap()) / 86_400).max(0);
+        let quando = match dias {
+            0 => "hoje".to_string(),
+            1 => "ontem".to_string(),
+            n => format!("há {n} dias"),
+        };
+        assert_eq!(
+            lista[1].estado,
+            if dias <= TRIM_EM_DIA_DIAS {
+                EstadoAjuste::Ativo
+            } else {
+                EstadoAjuste::Padrao
+            }
+        );
+        assert_eq!(
+            lista[1].atual,
+            format!("último TRIM: 2026-12-07 08:17 ({quando})")
+        );
         assert_eq!(lista[2].estado, EstadoAjuste::Ativo);
         assert_eq!(lista[3].estado, EstadoAjuste::Padrao);
         assert_eq!(lista[3].atual, "balanceado");
@@ -1183,7 +1200,11 @@ mod testes {
         assert_eq!(lista[7].estado, EstadoAjuste::Ativo, "cache vazia");
         let rec = recomendados(&lista);
         assert_eq!(rec, ["swappiness", "perfil_desempenho"]);
-        assert_eq!(resumo_ajustes(&lista), "3 de 8 ajustes estão ativos.");
+        let ativos = if dias <= TRIM_EM_DIA_DIAS { 3 } else { 2 };
+        assert_eq!(
+            resumo_ajustes(&lista),
+            format!("{ativos} de 8 ajustes estão ativos.")
+        );
     }
 
     #[test]

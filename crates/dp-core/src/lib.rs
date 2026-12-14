@@ -5,6 +5,9 @@
 //! números (porcentagem de disco, saúde da bateria, ciclos...) em nível. Os testes daqui são a
 //! especificação que qualquer plataforma (Linux, Windows, macOS) precisa obedecer.
 
+pub mod erro;
+
+pub use erro::Erro;
 use serde::{Deserialize, Serialize};
 
 /// Gravidade de um resultado. A ordem importa: o estado geral do relatório é o pior nível.
