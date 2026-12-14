@@ -8,9 +8,11 @@
 pub mod arquivos;
 pub mod comandos;
 pub mod fontes;
+pub mod otimizacao;
 pub mod rede;
 pub mod registro;
 pub mod texto;
+pub mod trabalho;
 
 #[cfg(test)]
 pub mod falso;
