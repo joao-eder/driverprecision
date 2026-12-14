@@ -1,16 +1,19 @@
-//! Os módulos do Windows: registro, comandos, arquivos, rede e texto.
+//! Os módulos do Windows: registro, comandos, arquivos, rede, texto, drivers, otimização, jogos e
+//! saúde.
 //!
 //! Tudo aqui compila em qualquer sistema; só as peças que falam com o Windows de verdade (o
 //! registro, o `CreateProcess` dos comandos, o `IsUserAnAdmin` e o transporte HTTPS) são
-//! `#[cfg(windows)]`. Assim as regras puras (texto, URL, glob, proxy, arquivos atômicos) são
-//! testadas aqui e no CI do Linux, além do CI do Windows.
+//! `#[cfg(windows)]`. Assim as regras puras (texto, URL, glob, proxy, arquivos atômicos, decisões
+//! de jogos e de saúde) são testadas aqui e no CI do Linux, além do CI do Windows.
 
 pub mod arquivos;
 pub mod comandos;
 pub mod fontes;
+pub mod jogos;
 pub mod otimizacao;
 pub mod rede;
 pub mod registro;
+pub mod saude;
 pub mod texto;
 pub mod trabalho;
 

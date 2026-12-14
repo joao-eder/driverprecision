@@ -4,7 +4,7 @@
 //! usa [`SistemaReal`], que só existe no Windows: o registro de verdade, os programas do Windows e
 //! a escrita atômica dos arquivos.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use dp_core::Erro;
@@ -20,8 +20,19 @@ pub trait Sistema: Sync {
     /// O registro do Windows (o falso, em memória).
     fn registro(&self) -> &dyn Registro;
 
+    /// Roda um programa sem shell, com o prazo dado (`_exec`/`_cmd` do Python usam prazos
+    /// diferentes: 60 s no DNS, 3600 s no chkdsk, 5400 s no SFC).
+    fn rodar_com(
+        &self,
+        programa: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Execucao, Erro>;
+
     /// Roda um programa sem shell, com o prazo padrão do `_cmd` (120 s).
-    fn rodar(&self, programa: &Path, args: &[&str]) -> Result<Execucao, Erro>;
+    fn rodar(&self, programa: &Path, args: &[&str]) -> Result<Execucao, Erro> {
+        self.rodar_com(programa, args, Duration::from_secs(120))
+    }
 
     /// Roda o Windows PowerShell 5.1 com o script e devolve o stdout sem os espaços das pontas.
     fn powershell(&self, script: &str, timeout: Duration) -> Result<String, Erro>;
@@ -43,6 +54,18 @@ pub trait Sistema: Sync {
 
     /// `dp.log`: o log da operação, quando há um.
     fn log(&self, mensagem: &str);
+
+    /// `os.environ.get`: uma variável do ambiente (no Windows, sem diferenciar caixa).
+    fn ambiente(&self, nome: &str) -> Option<String>;
+
+    /// `Path.exists()`.
+    fn existe(&self, caminho: &Path) -> bool;
+
+    /// Nomes das subpastas (`iterdir()` filtrando diretórios).
+    fn subpastas(&self, caminho: &Path) -> Vec<String>;
+
+    /// `%SystemRoot%\System32`, onde ficam `ipconfig.exe`, `sfc.exe`, `chkdsk.exe`…
+    fn sys32(&self) -> PathBuf;
 }
 
 /// O sistema de verdade. O registro e os comandos são os do Windows; a escrita atômica é a do app.
@@ -71,10 +94,14 @@ impl Sistema for SistemaReal {
         &self.registro
     }
 
-    fn rodar(&self, programa: &Path, args: &[&str]) -> Result<Execucao, Erro> {
+    fn rodar_com(
+        &self,
+        programa: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Execucao, Erro> {
         use crate::windows::comandos::{Comandos, Opcoes};
-        self.comandos
-            .rodar(programa, args, &Opcoes::new(Duration::from_secs(120)))
+        self.comandos.rodar(programa, args, &Opcoes::new(timeout))
     }
 
     fn powershell(&self, script: &str, timeout: Duration) -> Result<String, Erro> {
@@ -111,5 +138,28 @@ impl Sistema for SistemaReal {
 
     fn log(&self, mensagem: &str) {
         println!("{mensagem}");
+    }
+
+    fn ambiente(&self, nome: &str) -> Option<String> {
+        std::env::var(nome).ok()
+    }
+
+    fn existe(&self, caminho: &Path) -> bool {
+        caminho.exists()
+    }
+
+    fn subpastas(&self, caminho: &Path) -> Vec<String> {
+        let Ok(entradas) = std::fs::read_dir(caminho) else {
+            return Vec::new();
+        };
+        entradas
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn sys32(&self) -> PathBuf {
+        self.sys32.clone()
     }
 }
