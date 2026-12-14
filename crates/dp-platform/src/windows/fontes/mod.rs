@@ -16,6 +16,7 @@ pub mod lenovo;
 pub mod nvidia;
 pub mod wu;
 
+use std::path::Path;
 use std::time::Duration;
 
 use dp_core::windows::drivers::{Candidato, Dispositivo, Sistema};
@@ -41,6 +42,47 @@ pub trait Acesso: Sync {
     fn expandir_cab(&self, nome: &str) -> Result<Vec<u8>, Erro>;
     /// O Windows PowerShell 5.1.
     fn powershell(&self, script: &str, timeout: Duration) -> Result<String, Erro>;
+
+    /// `urlopen_seguro` gravando o corpo direto no arquivo; devolve a URL final. O padrão baixa
+    /// para a memória; o acesso real usa o fluxo do transporte.
+    fn baixar_para(&self, url: &str, destino: &Path, timeout: Duration) -> Result<String, Erro> {
+        let dados = self.baixar(url, timeout)?;
+        crate::windows::arquivos::gravar_atomico(destino, &dados).map_err(Erro::from)?;
+        Ok(url.to_string())
+    }
+
+    /// `http_get` com corpo (o `DownloadDialog.aspx` do Catálogo). O padrão não suporta.
+    fn postar(&self, url: &str, _corpo: &[u8], _timeout: Duration) -> Result<Vec<u8>, Erro> {
+        Err(Erro::novo(format!("POST não suportado para {url}")))
+    }
+
+    /// `expand_cab`: extrai o `.cab` inteiro para a pasta (o `pnputil` do Catálogo).
+    fn expandir(&self, arquivo: &Path, _destino: &Path) -> Result<(), Erro> {
+        Err(Erro::novo(format!(
+            "não sei extrair o .cab {}",
+            arquivo.display()
+        )))
+    }
+
+    /// `assinatura`: o status e o assunto do certificado Authenticode.
+    fn assinatura(&self, caminho: &Path) -> Result<(String, String), Erro> {
+        let p = caminho.to_string_lossy().replace('\'', "''");
+        let ps = format!(
+            "$s=Get-AuthenticodeSignature -LiteralPath '{p}';\
+             [pscustomobject]@{{st=[string]$s.Status;sub=$s.SignerCertificate.Subject}}|ConvertTo-Json -Compress"
+        );
+        let saida = self.powershell(&ps, Duration::from_secs(120))?;
+        let valor: serde_json::Value = serde_json::from_str(&saida)
+            .map_err(|e| Erro::novo(format!("JSON da assinatura: {e}")))?;
+        let texto = |nome: &str| {
+            valor
+                .get(nome)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        Ok((texto("st"), texto("sub")))
+    }
 
     /// `amd_versao_instalada`: a versão de lançamento gravada pelo driver instalado.
     fn amd_versao_instalada(&self, instance_id: &str) -> String {
@@ -313,7 +355,7 @@ mod real {
 
     use crate::windows::arquivos::Pastas;
     use crate::windows::comandos::{self, ComandosReal};
-    use crate::windows::rede::{http_get, PedidoGet, TransporteReal};
+    use crate::windows::rede::{http_get, http_get_para, PedidoGet, TransporteReal};
     use crate::windows::registro::RegistroReal;
 
     /// O acesso de verdade: cache em `Pastas.cache`, `http_get` e o `expand.exe`.
@@ -371,6 +413,49 @@ mod real {
             let ambiente = Self::ambiente();
             let pedido = PedidoGet::nova(url, timeout);
             http_get(&TransporteReal, &ambiente, &RegistroReal, &pedido)
+        }
+
+        fn baixar_para(
+            &self,
+            url: &str,
+            destino: &Path,
+            timeout: Duration,
+        ) -> Result<String, Erro> {
+            let ambiente = Self::ambiente();
+            let pedido = PedidoGet::nova(url, timeout);
+            http_get_para(&TransporteReal, &ambiente, &RegistroReal, &pedido, destino)
+        }
+
+        fn postar(&self, url: &str, corpo: &[u8], timeout: Duration) -> Result<Vec<u8>, Erro> {
+            let ambiente = Self::ambiente();
+            let cabecalhos = [(
+                "Content-Type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            )];
+            let pedido = PedidoGet {
+                url,
+                timeout,
+                dados: Some(corpo.to_vec()),
+                cabecalhos: &cabecalhos,
+            };
+            http_get(&TransporteReal, &ambiente, &RegistroReal, &pedido)
+        }
+
+        fn expandir(&self, arquivo: &Path, destino: &Path) -> Result<(), Erro> {
+            fs::create_dir_all(destino).map_err(Erro::from)?;
+            let expand = self.pastas.sys32.join("expand.exe");
+            let mut comando = std::process::Command::new(&expand);
+            comando.args(["-F:*"]).arg(arquivo).arg(destino);
+            use std::os::windows::process::CommandExt;
+            comando.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            let saida = comando.output().map_err(Erro::from)?;
+            if !saida.status.success() {
+                return Err(Erro::novo(format!(
+                    "expand.exe falhou ao extrair {}",
+                    arquivo.display()
+                )));
+            }
+            Ok(())
         }
 
         fn expandir_cab(&self, nome: &str) -> Result<Vec<u8>, Erro> {

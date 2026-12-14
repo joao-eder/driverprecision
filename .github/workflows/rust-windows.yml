@@ -15,9 +15,9 @@ permissions:
 # instalado no runner.
 #   actions/checkout v7        3d3c42e5aac5ba805825da76410c181273ba90b1
 #
-# Nesta etapa só a base do Windows existe em Rust: `dp-core` e `dp-platform`. O binário e a
-# janela ainda são os do Linux; quando as etapas seguintes portarem as páginas, os `-p` daqui
-# passam a incluir os crates novos.
+# Até a etapa 6 do port, o binário do Windows é a linha de comando (`scan`, `auto`, `baixar`,
+# `instalar`), compilada sem a janela do Linux (`--no-default-features`). Quando a etapa 7 portar
+# a janela, o binário entra aqui com as features padrão.
 jobs:
   rust-windows:
     name: fmt, clippy e testes da base do Windows
@@ -29,5 +29,9 @@ jobs:
         run: cargo fmt --check
       - name: Clippy (avisos são erros)
         run: cargo clippy --all-targets -p dp-core -p dp-platform -- -D warnings
+      - name: Clippy da linha de comando do Windows (avisos são erros)
+        run: cargo clippy --all-targets -p driverprecision --no-default-features -- -D warnings
       - name: Testes
         run: cargo test -p dp-core -p dp-platform
+      - name: Testes da linha de comando do Windows
+        run: cargo test -p driverprecision --no-default-features

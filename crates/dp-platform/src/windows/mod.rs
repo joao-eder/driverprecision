@@ -8,14 +8,21 @@
 
 pub mod arquivos;
 pub mod comandos;
+pub mod download;
 pub mod fontes;
+pub mod hash;
+pub mod instalacao;
+pub mod inventario;
 pub mod jogos;
 pub mod otimizacao;
 pub mod rede;
 pub mod registro;
+pub mod relogio;
 pub mod saude;
+pub mod scan;
 pub mod texto;
 pub mod trabalho;
+pub mod zip;
 
 #[cfg(test)]
 pub mod falso;

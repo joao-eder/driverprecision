@@ -1,6 +1,6 @@
 # Estado do projeto
 
-Foto do DriverPrecision em **14/12/2026**, depois da etapa 5 do port do Windows para Rust, tirada do código, do histórico do Git, das execuções do GitHub Actions e de testes executados nessa data. Para quem vai continuar o trabalho, leia antes o [AI_HANDOFF.md](AI_HANDOFF.md).
+Foto do DriverPrecision em **14/12/2026**, depois da etapa 6 do port do Windows para Rust, tirada do código, do histórico do Git, das execuções do GitHub Actions e de testes executados nessa data. Para quem vai continuar o trabalho, leia antes o [AI_HANDOFF.md](AI_HANDOFF.md).
 
 - **[conferido]** = verificado em 14/12/2026 (ou na data indicada) no código, num comando ou num arquivo exportado do GitHub.
 - **[relatado]** = vem do [CHANGELOG](CHANGELOG.md), de um pull request ou do mantenedor; não foi reexecutado nessa data.
@@ -12,10 +12,10 @@ Foto do DriverPrecision em **14/12/2026**, depois da etapa 5 do port do Windows 
 |---|---|---|
 | Windows (Python/Tkinter) | **v1.6.1** (08/12/2026) | Completa, em produção. Correções de segurança e integridade da auditoria. **Não muda enquanto durar o port para Rust** ([D-25](DECISIONS.md#d-25)). |
 | Linux (Rust/egui) | **linux-v0.4.0** (11/12/2026; PR #20, `.deb` publicado baixado e conferido sem instalar) | O mantenedor testou a 0.3.0 e relatou **botões difíceis de clicar** e uma tela *Otimização* que "só verifica". A 0.4.0 refez a janela no modelo do app do Windows: caixinha por linha, *Instalar*/*Aplicar*, *Desfazer*, os 8 ajustes da *Otimização* e confirmação antes da senha ([D-24](DECISIONS.md#d-24)). Em 11/12/2026 o mantenedor testou a 0.4.0 e aprovou a janela ("nessa você acertou") **[relatado]**, sem dizer o resultado de cada ação. **Nenhuma ação com senha ainda foi relatada como executada de verdade.** |
-| Windows (Rust) | — | **Em andamento.** Autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)). Etapa 1 de 8 no PR #23 (workspace do Cargo na raiz); **etapa 2 de 8 fechada em 14/12/2026** (PR #24): base da plataforma Windows em `crates/dp-platform/src/windows/` (registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch`, proxy/HTTP) atrás de traits com falsos ([D-26](DECISIONS.md#d-26)); **etapa 3 de 8 fechada em 14/12/2026**: as regras de driver no `dp-core` e as sete fontes (Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo) no `dp-platform`, atrás da trait `Acesso`, com paridade conferida por vetores diferenciais ([D-27](DECISIONS.md#d-27)); **etapa 4 de 8 fechada em 14/12/2026**: os 52 ajustes e as regras puras no `dp-core` e o motor com backup write-ahead e a trava de operação no `dp-platform` ([D-28](DECISIONS.md#d-28)); **etapa 5 de 8 fechada em 14/12/2026**: os 23 componentes de Jogos, a avaliação da Saúde, o diagnóstico e os 7 reparos no `dp-core`/`dp-platform`, atrás da trait `Sistema` ([D-29](DECISIONS.md#d-29)). Sem teste em máquina Windows de uso ainda. As demais etapas estão em *Próximos objetivos*. |
+| Windows (Rust) | — | **Em andamento.** Autorizado pelo mantenedor em 11/12/2026 ([D-25](DECISIONS.md#d-25)). Etapa 1 de 8 no PR #23 (workspace do Cargo na raiz); **etapa 2 de 8 fechada em 14/12/2026** (PR #24): base da plataforma Windows em `crates/dp-platform/src/windows/` (registro, comandos sem shell, arquivos atômicos, texto do Python, `urllib.parse`, `fnmatch`, proxy/HTTP) atrás de traits com falsos ([D-26](DECISIONS.md#d-26)); **etapa 3 de 8 fechada em 14/12/2026**: as regras de driver no `dp-core` e as sete fontes (Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo) no `dp-platform`, atrás da trait `Acesso`, com paridade conferida por vetores diferenciais ([D-27](DECISIONS.md#d-27)); **etapa 4 de 8 fechada em 14/12/2026**: os 52 ajustes e as regras puras no `dp-core` e o motor com backup write-ahead e a trava de operação no `dp-platform` ([D-28](DECISIONS.md#d-28)); **etapa 5 de 8 fechada em 14/12/2026**: os 23 componentes de Jogos, a avaliação da Saúde, o diagnóstico e os 7 reparos no `dp-core`/`dp-platform`, atrás da trait `Sistema` ([D-29](DECISIONS.md#d-29)); **etapa 6 de 8 fechada em 14/12/2026**: o download com hash e assinatura, a instalação de drivers e componentes, o inventário/scan/relatório e a linha de comando `scan`, `auto`, `baixar` e `instalar` no `dp-core`/`dp-platform`, com o CLI do Windows compilado sem a janela ([D-30](DECISIONS.md#d-30)). Sem teste em máquina Windows de uso ainda. As demais etapas estão em *Próximos objetivos*. |
 | macOS | — | Não começou. |
 
-Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o port; o Linux tem a janela refeita (0.4.0), aprovada pelo mantenedor no teste, faltando a validação em uso de tudo que pede senha; o port do Windows para Rust está na etapa 5 de 8, com a base da plataforma, a rede, as regras de driver, as sete fontes, os 52 ajustes com motor e backup, os 23 componentes de Jogos e a Saúde com avaliação e reparos prontos e testados contra o Python.
+Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o port; o Linux tem a janela refeita (0.4.0), aprovada pelo mantenedor no teste, faltando a validação em uso de tudo que pede senha; o port do Windows para Rust está na etapa 6 de 8, com a base da plataforma, a rede, as regras de driver, as sete fontes, os 52 ajustes com motor e backup, os 23 componentes de Jogos, a Saúde com avaliação e reparos, o download/instalação, o relatório e a linha de comando prontos e testados contra o Python.
 
 ## O que está pronto
 
@@ -67,10 +67,21 @@ Em uma frase: o Windows (Python) está pronto e publicado e não muda durante o 
 - **27 testes novos** em relação à etapa 4 (337 no workspace, 0 falhas), reescrevendo os contratos de `test_otimiza_jogos.py` (Jogos: `pendentes`, catálogo e fontes oficiais) e da Saúde de `test_escritorio_saude.py` (avaliação completa, PC saudável, dados faltando, reparos, SFC/DISM, `_ultima_frase` e a limpeza de temporários).
 - fmt e clippy `-D warnings` limpos no Linux e na compilação cruzada `x86_64-pc-windows-msvc`.
 
+
+**Windows em Rust (etapa 6)** **[conferido — 14/12/2026, Linux e Windows (`windows-latest`); não executado em máquina Windows de uso]**
+
+- `crates/dp-core/src/windows/inventario.rs`: o `PS_INVENTARIO` copiado byte a byte, `inventario_de_json` e a normalização do Python, inclusive os `null` que o PowerShell devolve.
+- `crates/dp-core/src/windows/relatorio.rs`: `DataHora`, `Estado`, `resumo_console`, o mesmo `relatorio_html` do Python, `recomendados`, `avisos_site_fabricante` e `achar_cands`; as `fontes` são gravadas como o objeto do Python (e lidas também no formato antigo).
+- `crates/dp-core/src/windows/instalacao.rs`: `RC_OK`/`RC_REBOOT`, `codigos`, `comando_do`, `argv_bruto`, `exe_sistema`, `comando_catalogo`, `PS_WU_INSTALL`/`script_wu`/`ler_resultado_wu`, `conferir_versao` e `assinatura_invalida`.
+- `crates/dp-platform/src/windows/`: `hash.rs` (SHA-256 e MD5), `zip.rs` (ZIP seguro sobre `flate2` + `crc32fast`), `download.rs` (`url_download_catalogo`, nome confinado, `baixar_um` com hash e Authenticode), `inventario.rs`, `scan.rs` (sete fontes, ordem, `ultimo_scan.json`, HTML e `ShellExecuteW`), `instalacao.rs` (`argv_seguro`, ponto de restauração, `instalar_um` por fonte e `instalar_lista`), `relogio.rs` (`GetLocalTime`) e o download/assinatura/instalação dos jogos.
+- `crates/driverprecision/src/cli.rs`: o `main()` do Python para o Windows (`scan`, `auto`, `baixar`, `instalar`, `--version`, `--help`, confirmação SIM, ponto de restauração e resumo final); `main.rs` escolhe `linux.rs` ou `cli.rs` por `cfg`.
+- **49 testes novos** em relação à etapa 5 (386 no workspace, 0 falhas): 89 no `dp-core` (88 de unidade + 1 diferencial), 225 no `dp-platform`, 43 no `driverprecision` e 28 no `dp-priv`.
+- fmt e clippy `-D warnings` limpos no Linux e na compilação cruzada `x86_64-pc-windows-msvc`, inclusive `driverprecision --no-default-features`.
+
 **Infraestrutura** **[conferido — workflows e execuções, até 14/12/2026]**
 
 - Seis workflows: CI (qualidade + testes), Integração em Windows real, Rust (Linux), Rust (Windows), Release e Release (Linux).
-- 27 pull requests, todos mergeados por merge commit (o #24 é o da etapa 2, o #25 da etapa 3, o #26 da etapa 4 e o #27 da etapa 5 do port).
+- 27 pull requests mergeados por merge commit até a etapa 5 (o #24 é o da etapa 2, o #25 da etapa 3, o #26 da etapa 4 e o #27 da etapa 5 do port); o da etapa 6 vem em seguida.
 - CI, Integração e Release com sucesso no commit publicado de cada plataforma **[relatado — execuções do workflow]** (`47817a5` para a v1.6.1; `5717420` para a linux-v0.3.0).
 
 ## O que está incompleto
@@ -88,7 +99,7 @@ Linux:
 
 Geral:
 
-- Port do Windows para Rust (etapa 5 de 8 fechada; faltam download/instalação, a linha de comando, a janela e a integração — etapas em *Próximos objetivos*); macOS.
+- Port do Windows para Rust (etapa 6 de 8 fechada; faltam a janela e a integração/publicação do `.exe` — etapas em *Próximos objetivos*); macOS.
 - Validação em uso do Linux pelo mantenedor (a da 0.3.0 aconteceu e rendeu os problemas 10 e 11; a da 0.4.0 ainda não).
 
 ## Problemas conhecidos
@@ -185,9 +196,9 @@ Tudo abaixo foi **executado em 11/12/2026**, em Ubuntu 24.04.5 LTS, kernel 7.0.0
 - A janela nova no Wayland nativo, e com a tela acesa sendo usada por uma pessoa.
 - Instalar o `.deb` da 0.4.0 numa máquina (o da 0.3.0 está instalado na do mantenedor); só a montagem local foi conferida.
 - O CI do PR #21 (correção só de texto do workflow e da documentação) — rodou ao abrir o pull request.
-- **Nada do Rust em máquina Windows de uso** (as etapas 2 a 5 foram compiladas de forma cruzada no Linux e os testes rodaram no `windows-latest` do GitHub Actions, não nesta máquina nem num PC do mantenedor).
+- **Nada do Rust em máquina Windows de uso** (as etapas 2 a 6 foram compiladas de forma cruzada no Linux e os testes rodaram no `windows-latest` do GitHub Actions, não nesta máquina nem num PC do mantenedor).
 - **Os comandos reais dos ajustes** (`powercfg`, `bcdedit`, `manage-bde`, PowerShell e o registro do Windows): a etapa 4 foi exercitada só com o `SistemaFalso`. O backup e o formato JSON foram conferidos contra o Python 3.12.3, mas nenhum ajuste foi aplicado de verdade.
-- **Os componentes de jogos e os reparos da Saúde no Windows real**: a etapa 5 foi exercitada só com o `SistemaFalso`; o PowerShell do `PS_DIAG`/`DirectPlay`, `ipconfig`, `netsh`, `chkdsk`, `sfc`, `DISM` e a limpeza de `%TEMP%` nunca rodaram nesta máquina, e nenhum componente foi baixado ou instalado (isso é a etapa 6).
+- **Os componentes de jogos e os reparos da Saúde no Windows real**: a etapa 5 foi exercitada só com o `SistemaFalso`; o PowerShell do `PS_DIAG`/`DirectPlay`, `ipconfig`, `netsh`, `chkdsk`, `sfc`, `DISM` e a limpeza de `%TEMP%` nunca rodaram nesta máquina. A etapa 6 acrescentou o download/instalação, mas também só com `AcessoFalso`/`SistemaFalso`: nenhum componente ou driver foi baixado ou instalado de verdade, e `expand.exe`, `pnputil`, `msiexec` e o transporte HTTP real nunca rodaram aqui.
 - **As sete fontes contra os sites reais**: a etapa 3 foi exercitada só com respostas e XML sintéticos (`AcessoFalso`); nenhuma chamada de rede a Lenovo, Dell, HP, NVIDIA, AMD, Windows Update ou Catálogo foi feita nesta máquina.
 - Os testes diferenciais de proxy usam um `winreg` falso executando o fonte real do Python 3.12.3; nenhuma chamada ao registro do Windows de verdade.
 
@@ -211,7 +222,7 @@ Na ordem combinada com o mantenedor **[relatado]**:
    3. ~~Regras dos drivers em `dp-core` (Hardware ID, versões, classificação, fontes Lenovo, Dell, HP, NVIDIA, AMD, Windows Update e Catálogo da Microsoft), com os testes de `test_core`, `test_nvidia` e `test_amd` reescritos.~~ **Feito em 14/12/2026** (PR #25): `crates/dp-core/src/windows/drivers.rs` e as sete fontes em `crates/dp-platform/src/windows/fontes/` atrás da trait `Acesso`, com 2.214 + 908 vetores diferenciais e 6 cenários completos de fonte iguais ao Python 3.12.3 ([D-27](DECISIONS.md#d-27)). **Não testado contra os sites reais nem em máquina Windows de uso.**
    4. ~~Os 52 ajustes (catálogo e motor com backup transacional, bloqueio em PC de empresa, uma operação por vez), com os contratos de `test_integridade.py`, `test_otimiza_jogos.py` e `test_escritorio_saude.py` reescritos.~~ **Feito em 14/12/2026** (PR #26): catálogo e regras puras em `crates/dp-core/src/windows/otimizacao/`, motor com backup write-ahead e a trava de operação em `crates/dp-platform/src/windows/`, com 49 testes novos ([D-28](DECISIONS.md#d-28)). **Não testado em máquina Windows de uso nem com os comandos reais.**
    5. ~~Jogos (23 componentes) e Saúde do PC (diagnóstico, avaliação e 7 reparos).~~ **Feito em 14/12/2026** (PR #27): catálogo e verificações puras de Jogos no `dp-core`, avaliação, reparos e leitura da máquina no `dp-core`/`dp-platform`, atrás da trait `Sistema` ([D-29](DECISIONS.md#d-29)). **Não testado em máquina Windows de uso nem com o PowerShell/programas de reparo reais.**
-   6. Download (hash e assinatura), instalação, relatório e a linha de comando `scan`, `auto`, `baixar` e `instalar`.
+   6. ~~Download (hash e assinatura), instalação, relatório e a linha de comando `scan`, `auto`, `baixar` e `instalar`.~~ **Feito em 14/12/2026** (PR da etapa 6): `hash.rs`, `zip.rs`, `download.rs`, `inventario.rs`, `scan.rs`, `instalacao.rs` e `relogio.rs` no `dp-platform`, as regras puras no `dp-core` e o CLI do Windows em `crates/driverprecision/src/cli.rs`; o CI `Rust (Windows)` passou a rodar o clippy e os testes do CLI ([D-30](DECISIONS.md#d-30)). **Não testado em máquina Windows de uso, com a rede real nem com `expand.exe`/PowerShell/`pnputil`/`msiexec` reais.**
    7. Janela: a da 0.4.0 do Linux vira biblioteca comum e passa a ter as cinco páginas do Windows.
    8. Integração em Windows real no GitHub Actions (a `tests/integracao_windows.py` reescrita em Rust) e publicação do `.exe`.
 6. macOS.

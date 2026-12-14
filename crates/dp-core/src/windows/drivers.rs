@@ -46,6 +46,17 @@ impl Origem {
             Origem::Catalogo => 2,
         }
     }
+
+    /// O texto da fonte no relatório (`source` do Python).
+    pub fn texto(self) -> &'static str {
+        match self {
+            Origem::Oem => "OEM",
+            Origem::Nvidia => "NV",
+            Origem::Amd => "AMD",
+            Origem::Wu => "WU",
+            Origem::Catalogo => "CAT",
+        }
+    }
 }
 
 /// Quão específico é o ID: a peça/placa (`Exato`), só o chip (`Chip`), o modelo do PC (`Modelo`)
@@ -254,6 +265,14 @@ pub struct Dispositivo {
     pub erro: u32,
     #[serde(rename = "ver")]
     pub versao: Option<String>,
+    /// O fabricante que o Windows informa (`mfr`); o mesmo campo do relatório.
+    #[serde(rename = "mfr")]
+    pub fabricante: String,
+    /// A data do driver instalado (`date`, `yyyy-MM-dd`), quando o Windows informa.
+    pub data: Option<String>,
+    /// O provedor do driver instalado (`provider`).
+    #[serde(rename = "provider")]
+    pub provedor: Option<String>,
     pub inf: Option<String>,
     pub pc_oem: String,
     pub oem_consultado: bool,

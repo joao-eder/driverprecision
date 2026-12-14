@@ -34,8 +34,8 @@ repositório/
 ├── tests/                        testes de unidade e a integração em Windows real
 ├── Cargo.toml, Cargo.lock        workspace do Rust (crates/, desde 11/12/2026)
 ├── crates/                       4 crates: dp-core, dp-platform, driverprecision e dp-priv
-│   ├── dp-core/src/windows/      regras do Windows, sem I/O (etapas 3 a 5; drivers.rs, registro.rs, otimizacao/, jogos.rs e saude.rs)
-│   └── dp-platform/src/windows/  base do port, fontes de driver, motor dos ajustes, jogos e saúde (etapas 2 a 5; também compila no Linux)
+│   ├── dp-core/src/windows/      regras do Windows, sem I/O (etapas 3 a 6; drivers.rs, registro.rs, otimizacao/, jogos.rs, saude.rs, inventario.rs, relatorio.rs e instalacao.rs)
+│   └── dp-platform/src/windows/  base do port, fontes, ajustes, jogos, saúde, download/instalação e scan (etapas 2 a 6; também compila no Linux)
 ├── linux/                        empacotamento do .deb e ferramentas do Linux
 │   └── pacote/                   .desktop e política do polkit que vão no .deb
 ├── docs/                         COMO-FUNCIONA.md e capturas de tela
@@ -194,9 +194,9 @@ Limites de cada ação nova (v0.3.0): `swappiness` só aceita 0 a 100 e é **rec
 - `linux/pacote.sh` monta o `.deb` só com `dpkg-deb`: `usr/bin/driverprecision`, `usr/bin/driverprecision-priv`, `.desktop`, ícones, política do polkit, README e licença. A versão vem do `Cargo.toml` (`cargo metadata`), então não diverge do código.
 - O `.deb` 0.4.0 declara dependência de `libc6 (>= 2.39)`, `libgcc-s1`, `libx11-6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libfontconfig1`, `polkitd` e `procps` **[conferido em 11/12/2026, montagem local]**.
 
-### 3.5 Base do Windows em Rust (etapas 2 a 5) [conferido em 14/12/2026]
+### 3.5 Base do Windows em Rust (etapas 2 a 6) [conferido em 14/12/2026]
 
-O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda com a tela: `crates/dp-platform/src/windows/`, com as regras copiadas do Python 3.12.3 e o I/O real atrás de traits ([D-26](DECISIONS.md#d-26)). A etapa 3 acrescentou as **regras de driver** em `crates/dp-core/src/windows/drivers.rs` (sem I/O) e as **sete fontes** em `crates/dp-platform/src/windows/fontes/`, atrás da trait `Acesso` ([D-27](DECISIONS.md#d-27)). A etapa 4 trouxe o **catálogo dos 52 ajustes e as regras de otimização** para `crates/dp-core/src/windows/otimizacao/` e o **motor com backup** para `crates/dp-platform/src/windows/otimizacao/`, com a trava de operação em `windows/trabalho.rs` ([D-28](DECISIONS.md#d-28)). A etapa 5 acrescentou os **23 componentes de jogos** e a **Saúde do PC** (diagnóstico, avaliação e os 7 reparos): as regras puras em `dp-core/src/windows/jogos.rs` e `saude.rs`, e a leitura/reparos em `dp-platform/src/windows/jogos.rs` e `saude.rs` ([D-29](DECISIONS.md#d-29)).
+O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda com a tela: `crates/dp-platform/src/windows/`, com as regras copiadas do Python 3.12.3 e o I/O real atrás de traits ([D-26](DECISIONS.md#d-26)). A etapa 3 acrescentou as **regras de driver** em `crates/dp-core/src/windows/drivers.rs` (sem I/O) e as **sete fontes** em `crates/dp-platform/src/windows/fontes/`, atrás da trait `Acesso` ([D-27](DECISIONS.md#d-27)). A etapa 4 trouxe o **catálogo dos 52 ajustes e as regras de otimização** para `crates/dp-core/src/windows/otimizacao/` e o **motor com backup** para `crates/dp-platform/src/windows/otimizacao/`, com a trava de operação em `windows/trabalho.rs` ([D-28](DECISIONS.md#d-28)). A etapa 5 acrescentou os **23 componentes de jogos** e a **Saúde do PC** (diagnóstico, avaliação e os 7 reparos): as regras puras em `dp-core/src/windows/jogos.rs` e `saude.rs`, e a leitura/reparos em `dp-platform/src/windows/jogos.rs` e `saude.rs` ([D-29](DECISIONS.md#d-29)). A etapa 6 fechou o **download com hash e assinatura**, a **instalação de drivers e componentes**, o **inventário/scan/relatório** e a **linha de comando `scan`, `auto`, `baixar` e `instalar`**: as decisões puras (inventário, estado, HTML, resumo, códigos de saída, `PS_WU_INSTALL`, `conferir_versao`) ficaram no `dp-core` e os bytes/processos (ZIP, MD5/SHA-256, download, `expand.exe`, `pnputil`/`msiexec`, PowerShell e `ShellExecuteW`) no `dp-platform` ([D-30](DECISIONS.md#d-30)).
 
 | Módulo | O que tem | I/O real |
 |---|---|---|
@@ -208,7 +208,7 @@ O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda c
 | `rede/glob.rs` | `fnmatch`/`translate` (listas, faixas esquisitas, `normcase` do Windows) | — |
 | `rede/mod.rs` | proxy do ambiente e do registro, `no_proxy`, `_parse_proxy`, `ProxyHandler`; pedido HTTP e redirecionamento seguro, `http_get` com 3 tentativas e pausa injetável | `TransporteReal` (`ureq` com as raízes do Windows) |
 | `falso.rs` | `RegistroFalso`, `ComandosFalso`, `TransporteFalso` e `AcessoFalso` (cache, respostas por URL, `.cab` e PowerShell) para os testes | — |
-| `fontes/mod.rs` | trait `Acesso` (`cache_ler`/`cache_gravar`/`cache_apagar`, `baixar`, `expandir_cab`, `powershell`, `amd_versao_instalada`), `cached`, `cab_xml`, `id_match`, `no_dominio`, leitura de XML (`xml_texto` recusa DTD/entidades e decodifica UTF-8/UTF-16; `documento`; helpers `filho`/`filhos`/`descendentes`/`texto_de`/`texto_ou`/`texto_filho`/`atributo`) | `AcessoReal` (`Pastas.cache`, `http_get`, `expand.exe`, PowerShell) |
+| `fontes/mod.rs` | trait `Acesso` (`cache_ler`/`cache_gravar`/`cache_apagar`, `baixar`, `baixar_para`, `postar`, `expandir`, `expandir_cab`, `assinatura`, `powershell`, `amd_versao_instalada`), `cached`, `cab_xml`, `id_match`, `no_dominio`, leitura de XML (`xml_texto` recusa DTD/entidades e decodifica UTF-8/UTF-16; `documento`; helpers `filho`/`filhos`/`descendentes`/`texto_de`/`texto_ou`/`texto_filho`/`atributo`) | `AcessoReal` (`Pastas.cache`, `http_get`, `expand.exe`, PowerShell) |
 | `fontes/{lenovo,dell,hp}.rs` | catálogo por Machine Type, `CatalogPC.cab` por SKU e `platformList.cab`/referência por Platform ID | — (via `Acesso`) |
 | `fontes/{nvidia,amd,wu}.rs` | lista de séries/produtos e `AjaxDriverService`; `version.json` + detalhes WHQL; JSON do Windows Update | — (via `Acesso`) |
 | `fontes/catalogo.rs` | busca textual no Catálogo, detalhe com a lista oficial de Hardware IDs, `alvo_catalogo` e o limite de buscas | — (via `Acesso`) |
@@ -216,23 +216,34 @@ O port do Windows ([D-25](DECISIONS.md#d-25)) começou pela base que não muda c
 | `../dp-core/.../otimizacao/mod.rs` | `por_id`, `do_perfil`, `ordem_cats`, `controlado_pela_ti`/`bloqueado`, sonda de hibernação, `ps_ativo`, `bcd_ligado`, `Ambiente`, `Estado` | — |
 | `otimizacao/mod.rs` | `Motor`: backup write-ahead, `estado`, `aplicar`/`desfazer`, `original`, `mudancas`, `restaurar_original`, `listar`, `aplicados`, `aguardando_reinicio` | `SistemaReal` (`powercfg`, `bcdedit`, `manage-bde`, registro, arquivos, relógio) |
 | `otimizacao/backup.rs` | o `otimizacao_backup.json` do Python: `Backup`, `Entrada`, `RegOriginal`, `EnergiaOriginal` | — |
-| `otimizacao/sistema.rs` | a trait `Sistema` (registro, comandos, arquivos, ambiente, bateria, hibernação, relógio, dormir, log) e o `SistemaFalso` | `SistemaReal` só no Windows |
+| `otimizacao/sistema.rs` | a trait `Sistema` (registro, comandos com `rodar_com`/`rodar_em`, arquivos, ambiente, bateria, hibernação, relógio, dormir, log) e o `SistemaFalso` | `SistemaReal` só no Windows |
 | `../dp-core/.../jogos.rs` | os 23 componentes como dados, `por_id`, `pendentes`, `Item` e as decisões puras das verificações (`vc14`, `dll`, `desinstalador`, `directx`, `net35`, `net48`, `desktop`, `xna`, `openal`, `webview2`, `vulkan`, `directplay`) | — |
 | `../dp-core/.../saude.rs` | o `PS_DIAG`, `avaliar` (Situação `OK`/`ATENÇÃO`/`PROBLEMA`/`INFO`), os 7 `REPAROS`, `ultima_frase` e `sfc_nao_corrigiu` | — |
-| `jogos.rs` | `verificar`: registro, arquivos (`Sysnative`/`SysWOW64`/`Program Files`), lista de desinstalação, versões do .NET Desktop e DirectPlay pelo PowerShell | `Sistema` |
+| `jogos.rs` | `verificar`: registro, arquivos (`Sysnative`/`SysWOW64`/`Program Files`), lista de desinstalação, versões do .NET Desktop e DirectPlay pelo PowerShell; `baixar`, `assinatura_ok`, `extrair_zip`, `instalar_um`/`instalar` (DISM, MSI, DirectX, OpenAL e EXE) | `Sistema`/`Acesso` |
 | `saude.rs` | `diagnostico` (PowerShell 300 s), `executar` (7 reparos, dentro de `Trabalho`) e `limpa_temp` | `Sistema` |
 | `trabalho.rs` | `Trabalho` (uma operação por vez, reentrante na mesma thread, exclusiva entre threads), `trabalho_gui` | — |
+| `../dp-core/.../inventario.rs` | o `PS_INVENTARIO` copiado byte a byte, `inventario_de_json` e a normalização do Python (inclusive os `null` que o PowerShell devolve), `Computador`/`Dispositivo` | — |
+| `../dp-core/.../relatorio.rs` | `DataHora`, `Estado`, `resumo_console`, `relatorio_html`, `recomendados`, `avisos_site_fabricante`, `achar_cands`, `Fonte` | — |
+| `../dp-core/.../instalacao.rs` | `RC_OK`/`RC_REBOOT`, `codigos`, `comando_do`, `argv_bruto`, `exe_sistema`, `comando_catalogo`, `PS_WU_INSTALL`/`script_wu`/`ler_resultado_wu`, `conferir_versao`, `assinatura_invalida` | — |
+| `hash.rs` | SHA-256 e MD5 dos arquivos | — |
+| `zip.rs` | leitor/extração segura de ZIP (`flate2` + `crc32fast`): caminho, link simbólico, tamanho e CRC | — |
+| `download.rs` | `pasta_do_cid`, `urlencode`, `url_download_catalogo`, nome confinado, `baixar_um` (hash e Authenticode) | `Acesso` |
+| `inventario.rs` | `inventario` pelo `PS_INVENTARIO` (180 s) | `Sistema` |
+| `scan.rs` | `scan`: inventário, as sete fontes, `avaliar`, ordem, `ultimo_scan.json`, HTML, resumo e `abrir_relatorio` (`ShellExecuteW`) | `Sistema`/`Acesso` |
+| `instalacao.rs` | `argv_seguro`, `ponto_restauracao`, `instalar_um` (WU, NVIDIA, Catálogo/`pnputil`, Lenovo, Dell, HP), `instalar_lista`, `conferir_versao_instalada` | `Sistema`/`Acesso` |
+| `relogio.rs` | `agora()` (`GetLocalTime`; UTC fora do Windows) | — |
 
 Regras de desenho:
 
 - **O módulo `windows` compila em qualquer sistema.** Só `RegistroReal`, `ComandosReal`, o `IsUserAnAdmin` real e o `TransporteReal` são `#[cfg(windows)]`; por isso as regras e os vetores rodam no CI do Linux e na máquina do mantenedor.
-- **A paridade vem do fonte, não da memória.** Os testes foram gerados contra o Python 3.12.3: 3.945 vetores de `urllib.parse`/`url_valida`, 31.500 de fuzz de URL, 15.000 de `fnmatch` e 4.173 de proxy/registro/`_parse_proxy` na etapa 2, mais 2.214 vetores do núcleo de drivers e 908 das fontes na etapa 3, e os contratos de backup, exclusividade, otimização e escritório reescritos na etapa 4; na etapa 5 foram reescritos os contratos de Jogos e da Saúde, com `PS_DIAG` conferido byte a byte — todos iguais. Os geradores ficam fora do repositório (o CI Python exige só os `.py` do app); a receita está no próprio teste.
+- **A paridade vem do fonte, não da memória.** Os testes foram gerados contra o Python 3.12.3: 3.945 vetores de `urllib.parse`/`url_valida`, 31.500 de fuzz de URL, 15.000 de `fnmatch` e 4.173 de proxy/registro/`_parse_proxy` na etapa 2, mais 2.214 vetores do núcleo de drivers e 908 das fontes na etapa 3, e os contratos de backup, exclusividade, otimização e escritório reescritos na etapa 4; na etapa 5 foram reescritos os contratos de Jogos e da Saúde, com `PS_DIAG` conferido byte a byte; na etapa 6 entraram os testes do inventário, do download confinado, do ZIP seguro, da assinatura, da instalação (DISM/MSI/EXE) e do scan — todos iguais. Os geradores ficam fora do repositório (o CI Python exige só os `.py` do app); a receita está no próprio teste.
 - **A versão e o `User-Agent`** vêm de `CARGO_PKG_VERSION` (`0.4.0`), não do `VERSION` do Python (`1.6.1`); o número da versão do Windows em Rust é decisão do mantenedor ([D-15](DECISIONS.md#d-15)).
 - **O mapa de ambiente chega em maiúsculas**, como o `os.environ` do Windows; o `std::env::vars` do Rust preserva a caixa, então quem monta o mapa precisa aplicar `upper` (o `getproxies_environment` do Python conta com isso).
 - **As fontes não decidem nada.** Elas só preenchem `Candidato`; quem escolhe é `avaliar` no `dp-core`, com os mesmos vetores no Windows e no Linux.
 - **O backup é write-ahead.** A entrada do ajuste é gravada antes da primeira alteração e o arquivo só é apagado no fim; uma falha no meio deixa o backup íntegro para desfazer. É o mesmo contrato de `test_integridade.py`.
 - **Uma operação por vez.** `Trabalho` é reentrante na thread que já está aplicando (os lotes da interface) e recusa outra thread com a mensagem do Python.
-- **O que ainda não existe:** download/instalação dos componentes (hash e assinatura), a linha de comando e a janela do Windows. Eles entram nas etapas 6 a 8.
+- **A linha de comando do Windows** é o mesmo binário `driverprecision`, compilado com `--no-default-features` (o `main.rs` escolhe `linux.rs` ou `cli.rs` por `cfg`; o módulo `gui` só existe em `all(feature="gui", target_os="linux")`). O `scan` recebe a hora do chamador (no Windows, `GetLocalTime`; fora dele, UTC) para o estado ser determinístico nos testes.
+- **O que ainda não existe:** a janela do Windows (etapa 7) e a integração em Windows real com a publicação do `.exe` (etapa 8).
 
 ## 4. Integração contínua e releases [conferido nos workflows]
 

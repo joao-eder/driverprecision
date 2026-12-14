@@ -99,6 +99,17 @@ impl Resposta {
 /// Quem faz o pedido de verdade (ou o falso dos testes).
 pub trait Transporte {
     fn pedir(&self, pedido: &Pedido) -> Result<Resposta, Erro>;
+
+    /// O mesmo pedido, mas gravando o corpo direto no arquivo (sem passar pela memória).
+    /// O padrão lê para a memória; o transporte real sobrescreve com o fluxo do `ureq`.
+    fn pedir_para(&self, pedido: &Pedido, destino: &std::path::Path) -> Result<Resposta, Erro> {
+        let resposta = self.pedir(pedido)?;
+        std::fs::write(destino, &resposta.corpo).map_err(Erro::from)?;
+        Ok(Resposta {
+            corpo: Vec::new(),
+            ..resposta
+        })
+    }
 }
 
 // ------------------------------------------------------------------------------------ globais
@@ -727,6 +738,39 @@ pub fn abrir(
     ambiente: &HashMap<String, String>,
     registro: &dyn Registro,
 ) -> Result<Resposta, Erro> {
+    abrir_com(transporte, requisicao, timeout, ambiente, registro, None)
+        .map(|(resposta, _)| resposta)
+}
+
+/// O mesmo [`abrir`], mas o corpo do destino final vai direto para o arquivo.
+/// Devolve a URL final (depois dos redirecionamentos), como o `r.geturl()` do Python.
+pub fn abrir_para(
+    transporte: &dyn Transporte,
+    requisicao: Requisicao,
+    timeout: Duration,
+    ambiente: &HashMap<String, String>,
+    registro: &dyn Registro,
+    destino: &std::path::Path,
+) -> Result<String, Erro> {
+    let resposta = abrir_com(
+        transporte,
+        requisicao,
+        timeout,
+        ambiente,
+        registro,
+        Some(destino),
+    )?;
+    Ok(resposta.1)
+}
+
+fn abrir_com(
+    transporte: &dyn Transporte,
+    requisicao: Requisicao,
+    timeout: Duration,
+    ambiente: &HashMap<String, String>,
+    registro: &dyn Registro,
+    destino: Option<&std::path::Path>,
+) -> Result<(Resposta, String), Erro> {
     // O `ProxyHandler` é montado uma vez por `urlopen_seguro`: a configuração de proxy é um
     // retrato; o `proxy_bypass` de cada salto relê o ambiente/registro.
     let proxies = como_proxy_handler(&proxies(ambiente, registro));
@@ -734,9 +778,14 @@ pub fn abrir(
     let mut visitados: HashMap<String, usize> = HashMap::new();
     loop {
         let pedido = preparar(&requisicao, timeout, &proxies, ambiente, registro)?;
-        let resposta = transporte.pedir(&pedido)?;
+        let resposta = match destino {
+            // Cada salto escreve o corpo no mesmo arquivo; um redirecionamento é sobrescrito
+            // pelo salto seguinte e o corpo do erro não é usado (o Python só mostra o motivo).
+            Some(destino) => transporte.pedir_para(&pedido, destino)?,
+            None => transporte.pedir(&pedido)?,
+        };
         if (200..300).contains(&resposta.estado) {
-            return Ok(resposta);
+            return Ok((resposta, requisicao.full_url()));
         }
         if matches!(resposta.estado, 301 | 302 | 303 | 307 | 308) {
             if let Some(novo) = redireciona(&requisicao, &resposta, &mut visitados)? {
@@ -886,6 +935,52 @@ pub fn http_get(
     http_get_com_pausa(transporte, ambiente, registro, pedido, &std::thread::sleep)
 }
 
+/// `urlopen_seguro` gravando o corpo direto no arquivo (o `shutil.copyfileobj` do Python),
+/// com as mesmas 3 tentativas do [`http_get`]. Devolve a URL final.
+pub fn http_get_para(
+    transporte: &dyn Transporte,
+    ambiente: &HashMap<String, String>,
+    registro: &dyn Registro,
+    pedido: &PedidoGet,
+    destino: &std::path::Path,
+) -> Result<String, Erro> {
+    let mut h: Vec<(String, String)> = vec![("User-Agent".to_string(), super::ua())];
+    for (nome, valor) in pedido.cabecalhos {
+        if let Some(item) = h.iter_mut().find(|(n, _)| n == nome) {
+            item.1 = valor.clone();
+        } else {
+            h.push((nome.clone(), valor.clone()));
+        }
+    }
+    let mut ultimo: Option<Erro> = None;
+    for tentativa in 0..3u64 {
+        let resultado = url::url_valida(pedido.url).and_then(|url_valida| {
+            let requisicao = Requisicao::nova(&url_valida, pedido.dados.clone(), &h);
+            abrir_para(
+                transporte,
+                requisicao,
+                pedido.timeout,
+                ambiente,
+                registro,
+                destino,
+            )
+        });
+        match resultado {
+            Ok(url_final) => return Ok(url_final),
+            Err(erro) => {
+                if erro.estado_http() == Some(404) {
+                    return Err(erro);
+                }
+                ultimo = Some(erro);
+            }
+        }
+        if tentativa < 2 {
+            std::thread::sleep(Duration::from_millis(1500 * (tentativa + 1)));
+        }
+    }
+    Err(ultimo.unwrap_or_else(|| Erro::novo(format!("Não foi possível baixar {}", pedido.url))))
+}
+
 // ------------------------------------------------------------------------------- transporte real
 
 #[cfg(windows)]
@@ -899,6 +994,20 @@ mod transporte {
 
     impl Transporte for TransporteReal {
         fn pedir(&self, pedido: &Pedido) -> Result<Resposta, Erro> {
+            self.pedir_em(pedido, None)
+        }
+
+        fn pedir_para(&self, pedido: &Pedido, destino: &std::path::Path) -> Result<Resposta, Erro> {
+            self.pedir_em(pedido, Some(destino))
+        }
+    }
+
+    impl TransporteReal {
+        fn pedir_em(
+            &self,
+            pedido: &Pedido,
+            destino: Option<&std::path::Path>,
+        ) -> Result<Resposta, Erro> {
             let mut config = ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .max_redirects(0)
@@ -961,6 +1070,40 @@ mod transporte {
                     }
                 }
                 cabecalhos.push((nome.as_str().to_string(), texto));
+            }
+            if let Some(destino) = destino {
+                let mut arquivo = std::fs::File::create(destino).map_err(Erro::from)?;
+                let mut leitor = resposta.body_mut().as_reader();
+                let copiado = std::io::copy(&mut leitor, &mut arquivo);
+                let lidos = std::fs::metadata(destino)
+                    .map(|m| m.len() as usize)
+                    .unwrap_or(0);
+                match copiado {
+                    Ok(_) => {
+                        if let Some(esperado) = comprimento {
+                            if lidos < esperado {
+                                return Err(incompleto(lidos, Some(esperado - lidos)));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(esperado) = comprimento {
+                            if lidos < esperado {
+                                return Err(incompleto(lidos, Some(esperado - lidos)));
+                            }
+                        }
+                        if let std::io::ErrorKind::UnexpectedEof = e.kind() {
+                            return Err(incompleto(lidos, None));
+                        }
+                        return Err(Erro::novo(format!("URLError: <urlopen error {e}>")));
+                    }
+                }
+                return Ok(Resposta {
+                    estado,
+                    motivo,
+                    cabecalhos,
+                    corpo: Vec::new(),
+                });
             }
             let mut corpo = Vec::new();
             let leitura = resposta.body_mut().as_reader().read_to_end(&mut corpo);

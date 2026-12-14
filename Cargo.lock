@@ -851,7 +851,9 @@ dependencies = [
 name = "dp-platform"
 version = "0.4.0"
 dependencies = [
+ "crc32fast",
  "dp-core",
+ "flate2",
  "libc",
  "regex",
  "roxmltree 0.20.0",
