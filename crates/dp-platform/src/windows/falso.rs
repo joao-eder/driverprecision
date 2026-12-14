@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use dp_core::Erro;
@@ -222,5 +223,122 @@ mod testes {
         assert_eq!(chamadas.len(), 3);
         assert_eq!(chamadas[0].programa, Path::new("x.exe"));
         assert_eq!(chamadas[0].args, ["-a"]);
+    }
+}
+
+/// O `Acesso` falso das fontes de driver: cache em memória, respostas por trecho de URL e
+/// PowerShell por trecho de script. Nenhuma rede nem disco.
+///
+/// Usa `Mutex` (e não `RefCell`) porque as fontes consultam o Catálogo em paralelo: o falso precisa
+/// ser `Sync`. Os testes continuam sem tocar na máquina.
+/// Resposta gravada por trecho de URL ou de script.
+type RespostaFalsa = (String, Result<Vec<u8>, Erro>);
+
+#[derive(Debug, Default)]
+pub struct AcessoFalso {
+    cache: Mutex<HashMap<String, Vec<u8>>>,
+    respostas: Mutex<Vec<RespostaFalsa>>,
+    cabs: Mutex<HashMap<String, Result<Vec<u8>, Erro>>>,
+    scripts: Mutex<Vec<(String, Result<String, Erro>)>>,
+    baixados: Mutex<Vec<String>>,
+}
+
+impl AcessoFalso {
+    pub fn novo() -> Self {
+        Self::default()
+    }
+
+    /// Um item já no cache.
+    pub fn cache(&self, nome: &str, dados: &[u8]) {
+        self.cache
+            .lock()
+            .expect("cache falso")
+            .insert(nome.to_string(), dados.to_vec());
+    }
+
+    /// Responde qualquer URL que contenha `trecho` com `dados`.
+    pub fn responder(&self, trecho: &str, dados: &[u8]) {
+        self.respostas
+            .lock()
+            .expect("respostas falsas")
+            .push((trecho.to_string(), Ok(dados.to_vec())));
+    }
+
+    /// Responde qualquer URL que contenha `trecho` com um erro.
+    pub fn responder_erro(&self, trecho: &str, erro: Erro) {
+        self.respostas
+            .lock()
+            .expect("respostas falsas")
+            .push((trecho.to_string(), Err(erro)));
+    }
+
+    /// O XML que o `expand.exe` devolveria para este nome de `.cab`.
+    pub fn cab(&self, nome: &str, dados: &[u8]) {
+        self.cabs
+            .lock()
+            .expect("cabs falsos")
+            .insert(nome.to_string(), Ok(dados.to_vec()));
+    }
+
+    /// A saída do PowerShell para um script que contenha `trecho`.
+    pub fn powershell(&self, trecho: &str, saida: &str) {
+        self.scripts
+            .lock()
+            .expect("scripts falsos")
+            .push((trecho.to_string(), Ok(saida.to_string())));
+    }
+
+    /// As URLs pedidas (na ordem).
+    pub fn baixados(&self) -> Vec<String> {
+        self.baixados.lock().expect("baixados falsos").clone()
+    }
+}
+
+impl super::fontes::Acesso for AcessoFalso {
+    fn cache_ler(&self, nome: &str, _ttl_h: f64) -> Option<Vec<u8>> {
+        self.cache.lock().expect("cache falso").get(nome).cloned()
+    }
+
+    fn cache_gravar(&self, nome: &str, dados: &[u8]) -> Result<(), Erro> {
+        self.cache
+            .lock()
+            .expect("cache falso")
+            .insert(nome.to_string(), dados.to_vec());
+        Ok(())
+    }
+
+    fn cache_apagar(&self, nome: &str) {
+        self.cache.lock().expect("cache falso").remove(nome);
+    }
+
+    fn baixar(&self, url: &str, _timeout: Duration) -> Result<Vec<u8>, Erro> {
+        self.baixados
+            .lock()
+            .expect("baixados falsos")
+            .push(url.to_string());
+        for (trecho, resposta) in self.respostas.lock().expect("respostas falsas").iter() {
+            if url.contains(trecho) {
+                return resposta.clone();
+            }
+        }
+        Err(Erro::http(404, "Not Found"))
+    }
+
+    fn expandir_cab(&self, nome: &str) -> Result<Vec<u8>, Erro> {
+        self.cabs
+            .lock()
+            .expect("cabs falsos")
+            .get(nome)
+            .cloned()
+            .unwrap_or_else(|| Err(Erro::novo(format!("não consegui extrair {nome}"))))
+    }
+
+    fn powershell(&self, script: &str, _timeout: Duration) -> Result<String, Erro> {
+        for (trecho, resposta) in self.scripts.lock().expect("scripts falsos").iter() {
+            if script.contains(trecho) {
+                return resposta.clone();
+            }
+        }
+        Ok(String::new())
     }
 }

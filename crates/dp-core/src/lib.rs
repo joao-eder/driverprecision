@@ -6,6 +6,7 @@
 //! especificação que qualquer plataforma (Linux, Windows, macOS) precisa obedecer.
 
 pub mod erro;
+pub mod windows;
 
 pub use erro::Erro;
 use serde::{Deserialize, Serialize};

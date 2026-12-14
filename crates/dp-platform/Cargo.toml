@@ -9,13 +9,19 @@ repository.workspace = true
 
 [dependencies]
 dp-core = { workspace = true }
+# serde_json é usado pelas fontes de drivers do Windows (NVIDIA, AMD, Windows Update) e também
+# pelo `pro status`/`fwupdmgr` do Linux; por isso fica na base.
+serde_json = { workspace = true }
+regex = { workspace = true }
+roxmltree = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
 
 # Linux: statvfs (espaço em disco) e as leituras de /proc e /sys do módulo `linux`; serde só é
 # usado para ler o JSON do `pro status` e do `fwupdmgr`.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 # Windows: o registro (advapi32), a janela dos comandos (kernel32) e o IsUserAnAdmin (shell32).
 # Só estas cinco áreas das chamadas do Windows são compiladas; o resto do windows-sys não entra.

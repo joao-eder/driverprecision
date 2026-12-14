@@ -7,6 +7,7 @@
 
 pub mod arquivos;
 pub mod comandos;
+pub mod fontes;
 pub mod rede;
 pub mod registro;
 pub mod texto;
