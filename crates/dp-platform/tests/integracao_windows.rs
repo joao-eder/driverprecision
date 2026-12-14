@@ -1000,7 +1000,7 @@ fn pecas() {
             return;
         }
     }
-    let re_lenovo = Regex::new("lenovo").expect("regex do Lenovo");
+    let re_lenovo = Regex::new("(?i)lenovo").expect("regex do Lenovo");
     for d in &mut devs {
         avaliar(d);
         let Some(b) = d.melhor.and_then(|i| d.candidatos.get(i)) else {
@@ -1012,10 +1012,10 @@ fn pecas() {
         };
         let peca = fabricante_peca(d);
         let provedor = b.provedor.clone().unwrap_or_default();
-        let certa = peca
-            .as_ref()
-            .is_none_or(|p| Regex::new(p.regex).is_ok_and(|re| re.is_match(&provedor)))
-            || re_lenovo.is_match(&provedor);
+        // O app compara sem diferenciar maiúsculas (`(?i)`, como o `re.I` do Python).
+        let certa = peca.as_ref().is_none_or(|p| {
+            Regex::new(&format!("(?i){}", p.regex)).is_ok_and(|re| re.is_match(&provedor))
+        }) || re_lenovo.is_match(&provedor);
         println!(
             "    {:<38} peça={:<10} -> {} {} | {}",
             d.nome.chars().take(38).collect::<String>(),

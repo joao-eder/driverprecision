@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <!-- Como o `--uac-admin` do PyInstaller: o app altera o sistema e roda como administrador. -->
+  <!-- Como a elevação pedida pelo PyInstaller (uac_admin): o app altera o sistema. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
