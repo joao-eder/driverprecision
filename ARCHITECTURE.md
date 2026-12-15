@@ -97,7 +97,7 @@ Cada aba roda o trabalho longo em uma thread própria (`Aba.trabalhar`) e manda 
 
 ### 3.1 Crates [conferido]
 
-Workspace em `Cargo.toml`, na raiz do repositório, com os crates em `crates/` (desde 11/12/2026; antes ficava em `linux/`) — versão única `0.4.0`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`. O empacotamento do `.deb` e as ferramentas do Linux continuam em `linux/`.
+Workspace em `Cargo.toml`, na raiz do repositório, com os crates em `crates/` (desde 11/12/2026; antes ficava em `linux/`) — versão única `0.4.1`, herdada por todos; `resolver = 2`; release com LTO, `strip` e `panic = "abort"`. O empacotamento do `.deb` e as ferramentas do Linux continuam em `linux/`.
 
 | Crate | Arquivos | Responsabilidade | O que não faz |
 |---|---|---|---|
@@ -239,13 +239,13 @@ Regras de desenho:
 
 - **O módulo `windows` compila em qualquer sistema.** Só `RegistroReal`, `ComandosReal`, o `IsUserAnAdmin` real e o `TransporteReal` são `#[cfg(windows)]`; por isso as regras e os vetores rodam no CI do Linux e na máquina do mantenedor.
 - **A paridade vem do fonte, não da memória.** Os testes foram gerados contra o Python 3.12.3: 3.945 vetores de `urllib.parse`/`url_valida`, 31.500 de fuzz de URL, 15.000 de `fnmatch` e 4.173 de proxy/registro/`_parse_proxy` na etapa 2, mais 2.214 vetores do núcleo de drivers e 908 das fontes na etapa 3, e os contratos de backup, exclusividade, otimização e escritório reescritos na etapa 4; na etapa 5 foram reescritos os contratos de Jogos e da Saúde, com `PS_DIAG` conferido byte a byte; na etapa 6 entraram os testes do inventário, do download confinado, do ZIP seguro, da assinatura, da instalação (DISM/MSI/EXE) e do scan — todos iguais. Os geradores ficam fora do repositório (o CI Python exige só os `.py` do app); a receita está no próprio teste.
-- **A versão e o `User-Agent`** vêm de `CARGO_PKG_VERSION` (`0.4.0`), não do `VERSION` do Python (`1.6.1`); o port em Rust publica na tag própria `windows-v0.4.0` e o Python continua sendo a versão publicada do Windows ([D-32](DECISIONS.md#d-32)).
+- **A versão e o `User-Agent`** vêm de `CARGO_PKG_VERSION` (`0.4.1`), não do `VERSION` do Python (`1.6.1`); o port em Rust publica na tag própria `windows-v0.4.1` e o Python continua sendo a versão publicada do Windows ([D-32](DECISIONS.md#d-32)).
 - **O mapa de ambiente chega em maiúsculas**, como o `os.environ` do Windows; o `std::env::vars` do Rust preserva a caixa, então quem monta o mapa precisa aplicar `upper` (o `getproxies_environment` do Python conta com isso).
 - **As fontes não decidem nada.** Elas só preenchem `Candidato`; quem escolhe é `avaliar` no `dp-core`, com os mesmos vetores no Windows e no Linux.
 - **O backup é write-ahead.** A entrada do ajuste é gravada antes da primeira alteração e o arquivo só é apagado no fim; uma falha no meio deixa o backup íntegro para desfazer. É o mesmo contrato de `test_integridade.py`.
 - **Uma operação por vez.** `Trabalho` é reentrante na thread que já está aplicando (os lotes da interface) e recusa outra thread com a mensagem do Python.
 - **A linha de comando do Windows** é o mesmo binário `driverprecision`, compilado com `--no-default-features` (o `main.rs` escolhe `linux.rs` ou `cli.rs` por `cfg`; a janela vem de `dp-janela` e só entra com a feature `gui`, que é a padrão). Sem argumentos, no Windows, o binário reabre elevado pelo UAC e abre a janela. O `scan` recebe a hora do chamador (no Windows, `GetLocalTime`; fora dele, UTC) para o estado ser determinístico nos testes.
-- **O que ainda não existe:** a validação do port numa máquina Windows de uso (a integração roda no GitHub Actions) e a publicação da `windows-v0.4.0`, feita pela tag depois do merge do PR #30.
+- **O que ainda não existe:** a validação do port numa máquina Windows de uso — a integração roda no GitHub Actions e a `windows-v0.4.1` já está publicada como pré-release.
 
 ## 4. Integração contínua e releases [conferido nos workflows]
 
