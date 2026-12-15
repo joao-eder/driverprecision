@@ -104,7 +104,11 @@ jobs:
           # As mudanças do Windows em Rust vêm das linhas marcadas "(windows-vX.Y.Z)" no CHANGELOG.
           $linhas = Select-String -Path CHANGELOG.md -Pattern "(windows-v$v)" -SimpleMatch
           $mudancas = if ($linhas) {
-            ($linhas | ForEach-Object { "- " + $_.Line.Trim() }) -join "`r`n"
+            # As linhas do CHANGELOG já começam com "- "; não duplicar o marcador.
+            ($linhas | ForEach-Object {
+              $l = $_.Line.Trim()
+              if ($l.StartsWith("- ")) { $l } else { "- " + $l }
+            }) -join "`r`n"
           } else {
             "- Sem entradas no CHANGELOG para a versão $v."
           }
