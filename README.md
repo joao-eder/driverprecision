@@ -20,7 +20,7 @@
 
 | Plataforma | Onde |
 |---|---|
-| **Windows 10/11** | release mais recente ([v1.6.1](https://github.com/joao-eder/driverprecision/releases/latest)): `DriverPrecision.exe` |
+| **Windows 10/11** | release [v1.6.1](https://github.com/joao-eder/driverprecision/releases/tag/v1.6.1): `DriverPrecision.exe` |
 | **Linux (Ubuntu 24.04+)** | release [linux-v0.4.0](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.4.0): `driverprecision_0.4.0-1_amd64.deb` |
 
 ```bash
@@ -68,9 +68,9 @@ Sem telemetria e sem servidores próprios. Quando você verifica, o que sai da m
 
 ## Roadmap
 
-**Em andamento:** a versão Linux em Rust (workspace do Cargo na raiz do repositório: `Cargo.toml` e `crates/`; empacotamento e README em [`linux/`](linux/README.md)) — janela e linha de comando com as quatro páginas (Saúde do PC, Drivers e firmware, Jogos e Otimização), com reparos e os 8 ajustes da Otimização que o app faz mediante senha (e desfazer), publicada como [`linux-v0.4.0`](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.4.0), com testes e CI próprios. Situação e pendências em [PROJECT_STATUS.md](PROJECT_STATUS.md).
+**Em andamento:** a reescrita em Rust (workspace do Cargo na raiz do repositório: `Cargo.toml` e `crates/`). No **Linux**, a janela e a linha de comando têm as quatro páginas (Saúde do PC, Drivers e firmware, Jogos e Otimização), com reparos e os 8 ajustes da Otimização que o app faz mediante senha (e desfazer), publicada como [`linux-v0.4.0`](https://github.com/joao-eder/driverprecision/releases/tag/linux-v0.4.0). No **Windows**, o port está completo, com as cinco páginas do app em Python e a mesma janela, publicado como **prévia para validação** [`windows-v0.4.1`](https://github.com/joao-eder/driverprecision/releases/tag/windows-v0.4.1); a versão estável do Windows continua sendo a `v1.6.1` em Python. Situação e pendências em [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-- **Rust nas três plataformas (Windows, Linux, macOS).** A próxima versão do DriverPrecision será escrita em Rust, começando pelo **Linux (Ubuntu 24.04, `.deb`)** — Saúde do PC e Otimização —, depois Windows (substituindo esta versão em Python) e macOS. Arquitetura: um *core* de domínio sem chamada de sistema (modelo de ajuste, backup transacional, regras de escolha), um *platform* por OS atrás de uma trait, a ação privilegiada num binário separado (polkit/`pkexec` no Linux) e a UI em `egui` como função do estado — descartável se um dia entrar Tauri (mobile ou painel remoto). Os testes de integridade desta versão são a especificação do *core*.
+- **Rust nas três plataformas (Windows, Linux, macOS).** A próxima versão do DriverPrecision será escrita em Rust, começando pelo **Linux (Ubuntu 24.04, `.deb`)** — Saúde do PC e Otimização — e pelo **Windows** (port completo, em validação pela prévia `windows-v0.4.1`; a versão em Python segue como estável), depois macOS. Arquitetura: um *core* de domínio sem chamada de sistema (modelo de ajuste, backup transacional, regras de escolha), um *platform* por OS atrás de uma trait, a ação privilegiada num binário separado (polkit/`pkexec` no Linux) e a UI em `egui` como função do estado — descartável se um dia entrar Tauri (mobile ou painel remoto). Os testes de integridade desta versão são a especificação do *core*.
 
 ---
 
