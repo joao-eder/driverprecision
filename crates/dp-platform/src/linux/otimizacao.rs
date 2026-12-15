@@ -1199,7 +1199,15 @@ mod testes {
         assert_eq!(lista[4].estado, EstadoAjuste::Inaplicavel);
         assert_eq!(lista[7].estado, EstadoAjuste::Ativo, "cache vazia");
         let rec = recomendados(&lista);
-        assert_eq!(rec, ["swappiness", "perfil_desempenho"]);
+        // Depois de TRIM_EM_DIA_DIAS sem TRIM, o "TRIM agora" entra nos recomendados.
+        assert_eq!(
+            rec,
+            if dias <= TRIM_EM_DIA_DIAS {
+                vec!["swappiness", "perfil_desempenho"]
+            } else {
+                vec!["swappiness", "trim_agora", "perfil_desempenho"]
+            }
+        );
         let ativos = if dias <= TRIM_EM_DIA_DIAS { 3 } else { 2 };
         assert_eq!(
             resumo_ajustes(&lista),
@@ -1236,6 +1244,7 @@ mod testes {
             ),
         ]);
         let lista = estados(&f, Some(&mut p));
+        let dias = ((agora_unix() - unix_da_data_systemd(ULTIMO_TRIM).unwrap()) / 86_400).max(0);
         assert_eq!(lista[0].estado, EstadoAjuste::Ativo);
         assert_eq!(
             lista[3].estado,
@@ -1247,8 +1256,18 @@ mod testes {
         assert_eq!(lista[4].estado, EstadoAjuste::Ativo);
         assert_eq!(lista[5].estado, EstadoAjuste::Ativo);
         assert_eq!(lista[6].estado, EstadoAjuste::Ativo);
-        assert_eq!(recomendados(&lista), ["perfil_desempenho"]);
-        assert_eq!(resumo_ajustes(&lista), "7 de 8 ajustes estão ativos.");
+        // Se o último TRIM já passou de TRIM_EM_DIA_DIAS, o "TRIM agora" também é recomendado
+        // (e deixa de contar como ativo).
+        let (rec, ativos) = if dias <= TRIM_EM_DIA_DIAS {
+            (vec!["perfil_desempenho"], 7)
+        } else {
+            (vec!["trim_agora", "perfil_desempenho"], 6)
+        };
+        assert_eq!(recomendados(&lista), rec);
+        assert_eq!(
+            resumo_ajustes(&lista),
+            format!("{ativos} de 8 ajustes estão ativos.")
+        );
     }
 
     #[test]
@@ -1272,24 +1291,30 @@ mod testes {
             ),
         ]);
         let lista = estados(&maquina_padrao(), Some(&mut p));
+        let dias = ((agora_unix() - unix_da_data_systemd(ULTIMO_TRIM).unwrap()) / 86_400).max(0);
         assert_eq!(lista[4].estado, EstadoAjuste::Padrao);
         assert_eq!(lista[4].atual, "apaga após 5 min sem uso");
         assert_eq!(lista[5].atual, "suspende após 20 min sem uso na tomada");
         assert_eq!(lista[5].estado, EstadoAjuste::Padrao);
         assert_eq!(lista[6].atual, "com aceleração (padrão)");
         assert_eq!(lista[6].estado, EstadoAjuste::Padrao);
+        let mut rec = vec!["swappiness"];
+        if dias > TRIM_EM_DIA_DIAS {
+            rec.push("trim_agora");
+        }
+        rec.extend([
+            "perfil_desempenho",
+            "tela_sem_apagar",
+            "sem_suspender_sozinho",
+            "mouse_sem_aceleracao",
+        ]);
+        assert_eq!(recomendados(&lista), rec);
+        // TRIM agora, TRIM semanal e cache do apt (o TRIM agora só conta em dia até 7 dias)
+        let ativos = if dias <= TRIM_EM_DIA_DIAS { 3 } else { 2 };
         assert_eq!(
-            recomendados(&lista),
-            [
-                "swappiness",
-                "perfil_desempenho",
-                "tela_sem_apagar",
-                "sem_suspender_sozinho",
-                "mouse_sem_aceleracao"
-            ]
+            resumo_ajustes(&lista),
+            format!("{ativos} de 8 ajustes estão ativos.")
         );
-        // TRIM agora, TRIM semanal e cache do apt
-        assert_eq!(resumo_ajustes(&lista), "3 de 8 ajustes estão ativos.");
     }
 
     #[test]
